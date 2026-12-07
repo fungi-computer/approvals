@@ -1,5 +1,12 @@
 # @fungi.computer/approvals
 
+## 0.4.3
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.2.0
+
 ## 0.4.2
 
 ### Patch Changes

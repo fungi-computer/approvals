@@ -1,5 +1,16 @@
 # @fungi.computer/approvals
 
+## 0.5.0
+
+### Minor Changes
+
+- Changes since 0.4.4:
+
+  - feat(agents): require a pinned approval for every App build
+  - fix(approvals): migrate records and disclose complete reviewed input
+  - feat(approvals): carry host action consequences on cards
+  - feat(approvals): show bounded input fields on approval cards
+
 ## 0.4.4
 
 ### Patch Changes

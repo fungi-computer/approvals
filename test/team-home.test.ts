@@ -236,7 +236,7 @@ it("an inline policy apply returns the output in the call", async () => {
 });
 
 const app = { displayName: "Notes", operationLabel: "Replace the note" };
-const appRequest: ApprovalRequest = { ...request, app };
+const appRequest: ApprovalRequest = { ...request, subject: app };
 const ownerAnswerer: ApprovalAnswerer = {
   kind: "human",
   memberId: "owner-1",

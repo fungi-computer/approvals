@@ -31,11 +31,11 @@ export const ApprovalRequesterSchema = Schema.Struct({
   sessionId: Schema.NullOr(Identity),
   displayName: Identity,
 });
-/** A renderer sees metadata and a byte digest, never the proposed input. */
+/** Host-built display fields accompany the digest of the complete proposed input. */
 export const ApprovalDescriptionSchema = Schema.Struct({
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
-  /** Catalog-authored App copy, not identity or authorization. */
-  app: Schema.optionalKey(
+  /** Host- or catalog-authored display copy, not identity or authorization. */
+  subject: Schema.optionalKey(
     Schema.Struct({
       displayName: Schema.String.check(
         Schema.isMinLength(1),
@@ -46,6 +46,20 @@ export const ApprovalDescriptionSchema = Schema.Struct({
         Schema.isMaxLength(1000),
       ),
     }),
+  ),
+  fields: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        label: Schema.String.check(Schema.isMaxLength(40)),
+        value: Schema.String.check(Schema.isMaxLength(160)),
+      }),
+    ).check(Schema.isMaxLength(16)),
+  ),
+  omittedFields: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  ),
+  summary: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
   ),
   inputBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   inputSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
@@ -120,7 +134,7 @@ export const ApprovalEvidenceSchema = Schema.Array(
 /** Metadata only: never raw image bytes, prose, URLs or executable content. */
 export type ApprovalEvidence = typeof ApprovalEvidenceSchema.Type;
 
-/** Public record. Effect input, output and executable continuations stay host-private. */
+/** Public record. The member view discloses input; output and executable continuations stay host-private. */
 export const ApprovalRecordSchema = Schema.Struct({
   recordId: Identity,
   requester: ApprovalRequesterSchema,
@@ -150,6 +164,8 @@ export const ApprovalRecordSchema = Schema.Struct({
 /** Rights are recomputed for the holder on each read, not persisted on the record. */
 export const ApprovalViewSchema = Schema.Struct({
   record: ApprovalRecordSchema,
+  /** Exact hash-bound input bytes for a member with operation authority; otherwise withheld. */
+  inputJson: Schema.NullOr(Schema.String),
   canAnswer: Schema.Boolean,
   canSetAutoApprove: Schema.Boolean,
 });

@@ -48,7 +48,13 @@ export type ApprovalRequest = Readonly<{
   module: string;
   operation: string;
   /** Display copy from the admitted App catalog; never inferred from IDs. */
-  app?: ApprovalRecord["description"]["app"];
+  subject?: ApprovalRecord["description"]["subject"];
+  /** Host-built display entries; the input hash remains the authority. */
+  fields?: readonly Readonly<{ label: string; value: string }>[];
+  /** Host-authored consequence shown below the action. */
+  summary?: string;
+  /** Bound one pending operation family per Agent, across Sessions. */
+  onePendingPerAgent?: boolean;
   access: ApprovalRecord["access"];
   reversibility: ApprovalRecord["reversibility"];
   authorityFence: string;
@@ -115,7 +121,10 @@ export type ApprovalDispatchCompletion =
 /** Host-only adapter to the existing operation door; not an Agent continuation. */
 export type ApprovalApplyHost = Readonly<{
   /** Re-read requester grants and the operation fence immediately before dispatch. */
-  recheck: (record: ApprovalRecord) => Promise<ApprovalAdmission>;
+  recheck: (
+    record: ApprovalRecord,
+    input: typeof Schema.Json.Type,
+  ) => Promise<ApprovalAdmission>;
   /** Attempt the admitted operation once through the existing host operation door. */
   dispatch: (
     request: Readonly<{
@@ -189,6 +198,11 @@ export class ApprovalLedger {
     options.owner.sql.exec(
       "CREATE TABLE IF NOT EXISTS approval_records (home_key TEXT NOT NULL, record_id TEXT NOT NULL, record_json TEXT NOT NULL, PRIMARY KEY (home_key, record_id))",
     );
+    // Migrate stored JSON through the ledger's native SQLite initialization path.
+    // Current reads remain strict: the superseded key is removed, never dual-read.
+    options.owner.sql.exec(
+      "UPDATE approval_records SET record_json = json_remove(json_set(record_json, '$.description.subject', json_extract(record_json, '$.description.app')), '$.description.app') WHERE json_type(record_json, '$.description.app') IS NOT NULL AND json_type(record_json, '$.description.subject') IS NULL",
+    );
     options.owner.sql.exec(
       "CREATE INDEX IF NOT EXISTS approval_records_by_state ON approval_records (home_key, json_extract(record_json, '$.state'), record_id)",
     );
@@ -242,14 +256,22 @@ export class ApprovalLedger {
       record: ApprovalRecord,
       actor: ApprovalAnswerer | null,
     ): Promise<ApprovalView> => {
+      requireMember(actor);
       const rule: AutoApproveInput = {
         scope: { agentId: record.requester.agentId },
         family: { module: record.module, access: record.access },
         enabled: true,
       };
+      const mayReview = this.eligible(actor);
+      const description = { ...record.description };
+      if (!mayReview) {
+        delete description.fields;
+        delete description.omittedFields;
+      }
       return {
-        record,
-        canAnswer: record.state === "pending" && this.eligible(actor),
+        record: mayReview ? record : { ...record, description },
+        inputJson: mayReview ? this.payload(record.recordId).input_json : null,
+        canAnswer: record.state === "pending" && mayReview,
         canSetAutoApprove: this.canManagePolicy(rule, await ruleSetter(rule)),
       };
     };
@@ -432,6 +454,29 @@ export class ApprovalLedger {
       const open = this.openDuplicate(request, inputSha256);
       if (open !== null)
         return { kind: "record", record: open, created: false };
+      if (request.onePendingPerAgent && request.requester.agentId !== null) {
+        const pending = this.options.owner.sql
+          .exec(
+            "SELECT record_id FROM approval_records WHERE home_key=? AND json_extract(record_json, '$.requester.agentId')=? AND json_extract(record_json, '$.module')=? AND json_extract(record_json, '$.state') IN ('pending','approved','claimed') ORDER BY record_id LIMIT 1",
+            this.homeKey,
+            request.requester.agentId,
+            request.module,
+          )
+          .toArray()[0];
+        if (pending !== undefined) {
+          const existing = this.get(decodeRecordId(pending).record_id);
+          if (
+            existing !== null &&
+            ["pending", "approved", "claimed"].includes(existing.state)
+          )
+            return {
+              kind: "refused",
+              reason: "pending",
+              refusalDetail:
+                "This Agent already has a request waiting for approval or running.",
+            };
+        }
+      }
       const uncertain = this.uncertainAppWrite(request, inputSha256);
       if (uncertain !== null)
         return { kind: "record", record: uncertain, created: false };
@@ -444,11 +489,27 @@ export class ApprovalLedger {
             module: request.module,
             access: request.access,
           }));
-      const description = {
+      let description: ApprovalRecord["description"] = {
         title: (request.module + "." + request.operation).slice(0, 512),
         inputBytes: bytes.length,
         inputSha256,
       };
+      if (request.summary !== undefined)
+        description = { ...description, summary: request.summary };
+      if (request.fields !== undefined) {
+        description = {
+          ...description,
+          fields: request.fields.slice(0, 16).map(({ label, value }) => ({
+            label: label.length <= 40 ? label : `${label.slice(0, 39)}…`,
+            value: value.length <= 160 ? value : `${value.slice(0, 159)}…`,
+          })),
+        };
+        if (request.fields.length > 16)
+          description = {
+            ...description,
+            omittedFields: request.fields.length - 16,
+          };
+      }
       const record = Schema.decodeUnknownSync(ApprovalRecordSchema, {
         onExcessProperty: "error",
       })({
@@ -458,9 +519,9 @@ export class ApprovalLedger {
         operation: request.operation,
         access: request.access,
         description:
-          request.app === undefined
+          request.subject === undefined
             ? description
-            : { ...description, app: request.app },
+            : { ...description, subject: request.subject },
         ...attachments,
         authorityFence: request.authorityFence,
         reversibility: request.reversibility,
@@ -500,7 +561,7 @@ export class ApprovalLedger {
   ): ApprovalRecord | null {
     if (
       this.options.home.kind !== "team" ||
-      request.app === undefined ||
+      request.subject === undefined ||
       request.requester.sessionId === null
     )
       return null;
@@ -538,7 +599,7 @@ export class ApprovalLedger {
   ): ApprovalRecord | null {
     if (
       this.options.home.kind !== "team" ||
-      request.app === undefined ||
+      request.subject === undefined ||
       request.requester.sessionId === null
     )
       return null;
@@ -680,17 +741,18 @@ export class ApprovalLedger {
 
   /**
    * Native boot of a home whose requests wait inside a live call (Oyster):
-   * the calls that waited died with their isolate. A Team home parks its
-   * requests and never calls this.
+   * the calls that waited died with their isolate. A Team may select only its
+   * call-scoped module; other parked requests retain their own lifecycle.
    */
-  withdrawWaiting(): number {
+  withdrawWaiting(module?: string): number {
     const decode = Schema.decodeUnknownSync(
       Schema.Struct({ record_id: ApprovalRecordSchema.fields.recordId }),
     );
     const rows = this.options.owner.sql
       .exec(
-        "SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') IN ('pending', 'approved') ORDER BY record_id LIMIT 100",
+        `SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') IN ('pending', 'approved')${module === undefined ? "" : " AND json_extract(record_json, '$.module') = ?"} ORDER BY record_id LIMIT 100`,
         this.homeKey,
+        ...(module === undefined ? [] : [module]),
       )
       .toArray();
     for (const row of rows) this.withdraw(decode(row).record_id);
@@ -1027,7 +1089,7 @@ export class ApprovalLedger {
     return output === null ? null : decodeJson(output);
   }
 
-  /** Host-private display recovery; never exposed by the member-bound capability. */
+  /** Typed host access to the persisted input; member views carry its exact JSON bytes separately. */
   readInput(recordId: string): typeof Schema.Json.Type | null {
     if (this.get(recordId) === null) return null;
     return decodeJson(this.payload(recordId).input_json);
@@ -1096,7 +1158,7 @@ export class ApprovalLedger {
     });
     if (claim.kind !== "claimed") return claim;
     try {
-      const admission = await host.recheck(claim.record);
+      const admission = await host.recheck(claim.record, claim.input);
       if (admission.kind === "refused")
         return this.finishDenied(claim.record, admission);
       if (admission.authorityFence !== claim.record.authorityFence)

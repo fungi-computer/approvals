@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as Schema from "effect/Schema";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -1045,12 +1046,18 @@ it("a member-bound capability reads the stored view, updates policy and answers 
   });
   expect(await control.get({ recordId: staged.record.recordId })).toEqual({
     record: staged.record,
+    inputJson: action.inputJson,
     canAnswer: true,
     canSetAutoApprove: true,
   });
   expect(await control.list({ state: "pending", limit: 1 })).toEqual({
     items: [
-      { record: staged.record, canAnswer: true, canSetAutoApprove: true },
+      {
+        record: staged.record,
+        inputJson: action.inputJson,
+        canAnswer: true,
+        canSetAutoApprove: true,
+      },
     ],
     nextCursor: null,
   });
@@ -1610,7 +1617,7 @@ it("a Team App retry cannot ask again for an identical write whose approved disp
   });
   const request = {
     ...action,
-    app: { displayName: "Inkcap", operationLabel: "Save a file" },
+    subject: { displayName: "Inkcap", operationLabel: "Save a file" },
   };
   const staged = await ledger.request(request);
   if (staged.kind !== "record") throw new Error("Approval was not staged");
@@ -1715,4 +1722,257 @@ it("a store written before approval holds existed opens, and its owed delivery s
   expect(ledger.dueDeliveries(10).map(({ record }) => record.recordId)).toEqual(
     [staged.record.recordId],
   );
+});
+
+it("bounds display fields without changing the exact input binding", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "display-bounds" },
+    now: () => 10,
+  });
+  const staged = await ledger.request({
+    ...action,
+    fields: Array.from({ length: 18 }, () => ({
+      label: "l".repeat(50),
+      value: "v".repeat(200),
+    })),
+  });
+  if (staged.kind !== "record") throw new Error("Expected a record");
+  expect(staged.record.description.fields).toHaveLength(16);
+  expect(staged.record.description.fields?.[0]).toEqual({
+    label: `${"l".repeat(39)}…`,
+    value: `${"v".repeat(159)}…`,
+  });
+  expect(staged.record.description.omittedFields).toBe(2);
+  expect(ledger.readInput(staged.record.recordId)).toEqual(
+    JSON.parse(action.inputJson),
+  );
+});
+
+it("stores a bounded host consequence separately from the input", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "host-summary" },
+    now: () => 10,
+  });
+  const staged = await ledger.request({
+    ...action,
+    summary: "Publishes the captured Site.",
+  });
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  expect(staged.record.description.summary).toBe(
+    "Publishes the captured Site.",
+  );
+  await expect(
+    ledger.request({
+      ...action,
+      idempotencyKey: "long-summary",
+      inputJson: '{"text":"different"}',
+      summary: "x".repeat(513),
+    }),
+  ).rejects.toThrow();
+});
+
+it("migrates old description.app rows before strict list and claim recovery, without dual reads", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const owner = fromNodeSqlite(database);
+  const options = {
+    owner,
+    home: { kind: "team" as const, id: "review-migration" },
+    now: () => 10,
+  };
+  const ledger = new ApprovalLedger(options);
+  const subject = { displayName: "Notes", operationLabel: "Create a note" };
+  const ids: string[] = [];
+  for (const index of [0, 1]) {
+    const staged = await ledger.request({
+      ...action,
+      subject,
+      idempotencyKey: `old-${String(index)}`,
+      inputJson: JSON.stringify({ index }),
+    });
+    if (staged.kind !== "record") throw new Error(staged.reason);
+    ids.push(staged.record.recordId);
+    const description = {
+      title: staged.record.description.title,
+      inputBytes: staged.record.description.inputBytes,
+      inputSha256: staged.record.description.inputSha256,
+    };
+    owner.sql.exec(
+      "UPDATE approval_records SET record_json=? WHERE record_id=?",
+      JSON.stringify({
+        ...staged.record,
+        state: index === 0 ? "pending" : "claimed",
+        description: { ...description, app: subject },
+      }),
+      staged.record.recordId,
+    );
+  }
+  const reopened = new ApprovalLedger(options);
+  const member = reopened.capability({
+    actor: () =>
+      Promise.resolve({
+        kind: "human",
+        memberId: "owner",
+        role: "owner",
+        actingForAgent: false,
+        mayUseOperation: true,
+      }),
+    decision: () => Promise.resolve(),
+  });
+  const page = await member.list({});
+  expect(page.items).toHaveLength(2);
+  for (const item of page.items) {
+    expect(item.record.description.subject).toEqual(subject);
+    expect(item.record.description).not.toHaveProperty("app");
+  }
+  expect(reopened.recoverClaims()).toMatchObject([
+    { recordId: ids[1], state: "outcome_unknown" },
+  ]);
+  expect(new ApprovalLedger(options).recoverClaims()).toEqual([]);
+});
+
+it("discloses the complete persisted input in member views with exactly the hash-bound bytes", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "local", id: "complete-input" },
+    now: () => 10,
+  });
+  const inputJson = JSON.stringify(
+    Object.fromEntries(
+      Array.from({ length: 20 }, (_, i) => [
+        `field-${String(i)}`,
+        "x".repeat(10000) + String(i),
+      ]),
+    ),
+    null,
+    2,
+  );
+  const staged = await ledger.request({
+    ...action,
+    inputJson,
+    fields: Array.from({ length: 20 }, (_, i) => ({
+      label: `field-${String(i)}`,
+      value: "x".repeat(10000) + String(i),
+    })),
+  });
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  const control = ledger.capability({
+    actor: () =>
+      Promise.resolve({
+        kind: "human",
+        memberId: "owner",
+        role: "owner",
+        actingForAgent: false,
+        mayUseOperation: true,
+      }),
+    decision: () => Promise.resolve(),
+  });
+  const view = await control.get({ recordId: staged.record.recordId });
+  expect(view?.inputJson).toBe(inputJson);
+  expect(view?.record.description.inputSha256).toBe(
+    createHash("sha256").update(inputJson).digest("hex"),
+  );
+  expect((await control.list({})).items[0]?.inputJson).toBe(inputJson);
+});
+
+it("withholds full input from a member without operation authority and rejects a lost list identity", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "private-review" },
+    now: () => 10,
+  });
+  const staged = await ledger.request({
+    ...action,
+    fields: [{ label: "text", value: "private operation input" }],
+  });
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  const member = {
+    kind: "human" as const,
+    memberId: "member",
+    role: "member" as const,
+    actingForAgent: false,
+    mayUseOperation: false,
+  };
+  const capability = ledger.capability({
+    actor: () => Promise.resolve(member),
+    decision: () => Promise.resolve(),
+  });
+  expect(
+    await capability.get({ recordId: staged.record.recordId }),
+  ).toMatchObject({ inputJson: null, canAnswer: false });
+  expect((await capability.list({})).items[0]).toMatchObject({
+    inputJson: null,
+    canAnswer: false,
+  });
+  expect(
+    (await capability.get({ recordId: staged.record.recordId }))?.record
+      .description,
+  ).not.toHaveProperty("fields");
+  const revoked = ledger.capability({
+    actor: (record) => Promise.resolve(record === null ? member : null),
+    decision: () => Promise.resolve(),
+  });
+  await expect(revoked.list({})).rejects.toThrow(
+    "Approval read requires a current member",
+  );
+});
+
+it("serializes the per-Agent pending bound across different Sessions and inputs", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "one-pending" },
+    now: () => 10,
+  });
+  const first = {
+    ...action,
+    onePendingPerAgent: true,
+    requireHumanApproval: true,
+  };
+  const results = await Promise.all([
+    ledger.request(first),
+    ledger.request({
+      ...first,
+      requester: { ...first.requester, sessionId: "another-session" },
+      idempotencyKey: "another-build",
+      inputJson: '{"build":"another"}',
+    }),
+  ]);
+  expect(results.filter((result) => result.kind === "record")).toHaveLength(1);
+  expect(results).toContainEqual({
+    kind: "refused",
+    reason: "pending",
+    refusalDetail:
+      "This Agent already has a request waiting for approval or running.",
+  });
+  const staged = results.find((result) => result.kind === "record");
+  if (staged?.kind !== "record") throw new Error("Missing pending request");
+  ledger.withdraw(staged.record.recordId);
+  expect(
+    (await ledger.request({ ...first, idempotencyKey: "after-withdrawal" }))
+      .kind,
+  ).toBe("record");
 });

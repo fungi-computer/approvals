@@ -158,10 +158,14 @@ work after a decision; there is no success-shaped default hook. List reads are
 bounded to at most 100 records with a continuation cursor. Request bodies cannot
 select their actor. Policy is persisted by home and Agent/module/access family.
 
-Private input bytes are never part of a result sent anywhere: a waiting call
-receives the operation's own output or a typed refusal. The Local and Hub hosts
-resolve the waiting call from their own answer hook; the ledger keeps one claim
-and one effect attempt per record, so a duplicate waiter cannot dispatch twice.
+Member-bound get and list views include the exact persisted inputJson whose
+bytes the record hashes only when the member has authority over the operation.
+Other members retain status visibility with inputJson withheld as null. Details
+shows the complete input, and no choices are offered without it. Input is not
+part of a pending tool result: a waiting call receives the operation's own
+output or a typed refusal. The Local and Hub hosts resolve the waiting call from
+their own answer hook; the ledger keeps one claim and one effect attempt per
+record, so a duplicate waiter cannot dispatch twice.
 
 Store tests and the page/RPC consumer fixture do not establish the production
 behaviors of the hosts or the ten full-host laws.

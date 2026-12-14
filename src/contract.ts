@@ -31,8 +31,18 @@ export const ApprovalRequesterSchema = Schema.Struct({
   sessionId: Schema.NullOr(Identity),
   displayName: Identity,
 });
+/** Origin attested by the host, separate from App input and display labels. */
+export const ApprovalProvenanceSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("session") }),
+  Schema.Struct({ kind: Schema.Literal("channel"), provider: Identity }),
+]);
+/** Missing attestation is unknown; renderers must never infer it from input. */
+export type ApprovalProvenance = typeof ApprovalProvenanceSchema.Type;
+
 /** Host-built display fields accompany the digest of the complete proposed input. */
 export const ApprovalDescriptionSchema = Schema.Struct({
+  /** Optional because not every approval home has Session/channel context. */
+  source: Schema.optionalKey(ApprovalProvenanceSchema),
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
   /** Host- or catalog-authored display copy, not identity or authorization. */
   subject: Schema.optionalKey(

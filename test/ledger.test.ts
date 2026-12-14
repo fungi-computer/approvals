@@ -1765,12 +1765,21 @@ it("stores a bounded host consequence separately from the input", async () => {
   });
   const staged = await ledger.request({
     ...action,
+    source: { kind: "channel", provider: "web" },
+    inputJson: '{"askedFrom":"Discord"}',
     summary: "Publishes the captured Site.",
   });
   if (staged.kind !== "record") throw new Error(staged.reason);
   expect(staged.record.description.summary).toBe(
     "Publishes the captured Site.",
   );
+  expect(ledger.get(staged.record.recordId)?.description.source).toEqual({
+    kind: "channel",
+    provider: "web",
+  });
+  expect(ledger.readInput(staged.record.recordId)).toEqual({
+    askedFrom: "Discord",
+  });
   await expect(
     ledger.request({
       ...action,

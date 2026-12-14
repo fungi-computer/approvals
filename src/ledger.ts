@@ -45,6 +45,8 @@ const defaultAutoApprove = {
 /** A request is host-attested metadata and JSON bytes, never renderer-provided identity. */
 export type ApprovalRequest = Readonly<{
   requester: ApprovalRecord["requester"];
+  /** Host-attested origin, never an input key or a free-text display field. */
+  source?: ApprovalRecord["description"]["source"];
   module: string;
   operation: string;
   /** Display copy from the admitted App catalog; never inferred from IDs. */
@@ -494,6 +496,8 @@ export class ApprovalLedger {
         inputBytes: bytes.length,
         inputSha256,
       };
+      if (request.source !== undefined)
+        description = { ...description, source: request.source };
       if (request.summary !== undefined)
         description = { ...description, summary: request.summary };
       if (request.fields !== undefined) {

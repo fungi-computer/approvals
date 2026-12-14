@@ -1,5 +1,13 @@
 # @fungi.computer/approvals
 
+## 0.5.1
+
+### Patch Changes
+
+- Changes since 0.5.0:
+
+  - fix(approvals): attest origins and clarify grove review
+
 ## 0.5.0
 
 ### Minor Changes

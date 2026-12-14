@@ -139,6 +139,10 @@ export type ApprovalApplyHost = Readonly<{
 export type ApprovalSubmitHost = ApprovalApplyHost &
   Readonly<{
     evidence?: ApprovalEvidence;
+    /** Synchronously gates only a record this call would create, inside its transaction. */
+    admitNew?: () => string | null;
+    /** Synchronously register a new record after its inserts, in the same transaction; never called for replay or joins. */
+    onCreated?: (record: ApprovalRecord) => undefined;
   }>;
 /** The result of applying one approved record. */
 export type ApprovalApplyResult =
@@ -360,7 +364,12 @@ export class ApprovalLedger {
     input: ApprovalRequest,
     host: ApprovalSubmitHost,
   ): Promise<PendingApproval | ApprovalApplyResult> {
-    const staged = await this.request(input, host.evidence);
+    const staged = await this.request(
+      input,
+      host.evidence,
+      host.admitNew,
+      host.onCreated,
+    );
     if (staged.kind === "refused") return staged;
     const { record } = staged;
     // Only this call's own policy approval applies inline. Every other
@@ -407,6 +416,8 @@ export class ApprovalLedger {
   async request(
     input: ApprovalRequest,
     evidence?: ApprovalEvidence,
+    admitNew?: ApprovalSubmitHost["admitNew"],
+    onCreated?: ApprovalSubmitHost["onCreated"],
   ): Promise<
     | Readonly<{ kind: "record"; record: ApprovalRecord; created: boolean }>
     | ApprovalRefusal
@@ -479,6 +490,9 @@ export class ApprovalLedger {
             };
         }
       }
+      const refusalDetail = admitNew?.() ?? null;
+      if (refusalDetail !== null)
+        return { kind: "refused", reason: "pending", refusalDetail };
       const uncertain = this.uncertainAppWrite(request, inputSha256);
       if (uncertain !== null)
         return { kind: "record", record: uncertain, created: false };
@@ -550,6 +564,7 @@ export class ApprovalLedger {
         recordId,
         request.inputJson,
       );
+      onCreated?.(record);
       return { kind: "record", record, created: true };
     });
   }

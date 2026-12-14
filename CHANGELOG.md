@@ -1,5 +1,14 @@
 # @fungi.computer/approvals
 
+## 0.5.2
+
+### Patch Changes
+
+- Changes since 0.5.1:
+
+  - fix(hub): register channel approvals atomically
+  - fix(hub): cap open channel approvals per binding
+
 ## 0.5.1
 
 ### Patch Changes

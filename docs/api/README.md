@@ -185,7 +185,12 @@ A retried request's current outcome, without claiming any work.
 ##### request()
 
 ```ts
-request(input, evidence?): Promise<
+request(
+   input,
+   evidence?,
+   admitNew?,
+   onCreated?
+): Promise<
   | Readonly<{
   kind: "refused";
   reason:   | "pending"
@@ -289,10 +294,12 @@ action; created says whether this call staged the record.
 
 ###### Parameters
 
-| Parameter   | Type                                  |
-| ----------- | ------------------------------------- |
-| `input`     | [`ApprovalRequest`](#approvalrequest) |
-| `evidence?` | readonly `object`[]                   |
+| Parameter    | Type                                  |
+| ------------ | ------------------------------------- |
+| `input`      | [`ApprovalRequest`](#approvalrequest) |
+| `evidence?`  | readonly `object`[]                   |
+| `admitNew?`  | () => `string` \| `null`              |
+| `onCreated?` | (`record`) => `undefined`             |
 
 ###### Returns
 
@@ -1658,6 +1665,8 @@ Host-only adapter to the existing operation door; not an Agent continuation.
 type ApprovalSubmitHost = ApprovalApplyHost &
   Readonly<{
     evidence?: ApprovalEvidence;
+    admitNew?: () => string | null;
+    onCreated?: (record) => undefined;
   }>;
 ```
 

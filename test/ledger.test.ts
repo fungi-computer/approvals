@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { fromNodeSqlite } from "@fungi.computer/watchdog/node-sqlite";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   ApprovalLedger,
   ApprovalViewSchema,
@@ -17,6 +17,7 @@ import {
   MAX_APPROVAL_EVIDENCE,
   MAX_APPROVAL_EVIDENCE_BYTES,
   type ApprovalEvidence,
+  type ApprovalRecord,
   type ApprovalApplyHost,
   DEFAULT_APPROVAL_EXPIRY_MS,
   type ApprovalRequest,
@@ -1984,4 +1985,106 @@ it("serializes the per-Agent pending bound across different Sessions and inputs"
     (await ledger.request({ ...first, idempotencyKey: "after-withdrawal" }))
       .kind,
   ).toBe("record");
+});
+
+it("new-record admission refuses without payloads and never runs for replay or an open join", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "admission" },
+    now: () => 10,
+  });
+  const admitNew = vi.fn<() => string | null>(() => "Queue full");
+  const host = { ...refusedHost, admitNew };
+  const input = {
+    ...action,
+    subject: { displayName: "Notes", operationLabel: "Create note" },
+  };
+  expect(await ledger.submit(input, host)).toEqual({
+    kind: "refused",
+    reason: "pending",
+    refusalDetail: "Queue full",
+  });
+  expect(admitNew).toHaveBeenCalledOnce();
+  for (const table of ["approval_records", "approval_payloads"])
+    expect(
+      database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get(),
+    ).toEqual({ count: 0 });
+  admitNew.mockReturnValue(null);
+  const first = await ledger.submit(input, host);
+  expect(first.kind).toBe("pending_approval");
+  expect(admitNew).toHaveBeenCalledTimes(2);
+  admitNew.mockClear();
+  admitNew.mockReturnValue("Queue full");
+  expect(await ledger.submit(input, host)).toEqual(first);
+  expect(
+    await ledger.submit({ ...input, idempotencyKey: "joined-identity" }, host),
+  ).toEqual(first);
+  expect(admitNew).not.toHaveBeenCalled();
+  for (const table of ["approval_records", "approval_payloads"])
+    expect(
+      database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get(),
+    ).toEqual({ count: 1 });
+});
+
+it("the creation hook observes both inserted rows inside the creation transaction and rolls them back on failure", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "atomic-creation" },
+    now: () => 10,
+  });
+  const onCreated = vi.fn<(record: ApprovalRecord) => undefined>((record) => {
+    expect(database.isTransaction).toBe(true);
+    expect(ledger.get(record.recordId)).not.toBeNull();
+    expect(
+      database.prepare("SELECT COUNT(*) AS count FROM approval_payloads").get(),
+    ).toEqual({ count: 1 });
+    throw new Error("registration interrupted");
+  });
+  await expect(
+    ledger.submit(action, { ...refusedHost, onCreated }),
+  ).rejects.toThrow("registration interrupted");
+  expect(onCreated).toHaveBeenCalledOnce();
+  for (const table of ["approval_records", "approval_payloads"])
+    expect(
+      database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get(),
+    ).toEqual({ count: 0 });
+});
+
+it("the creation hook runs once for a new record and never for replay, open joins or refusal", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "created-once" },
+    now: () => 10,
+  });
+  const onCreated = vi.fn<() => undefined>();
+  const host = { ...refusedHost, onCreated };
+  const input = {
+    ...action,
+    subject: { displayName: "Notes", operationLabel: "Create note" },
+  };
+  const first = await ledger.submit(input, host);
+  expect(first.kind).toBe("pending_approval");
+  expect(await ledger.submit(input, host)).toEqual(first);
+  expect(
+    await ledger.submit({ ...input, idempotencyKey: "joined-identity" }, host),
+  ).toEqual(first);
+  expect(
+    await ledger.submit(
+      { ...input, idempotencyKey: "refused", inputJson: "null" },
+      { ...host, admitNew: () => "Full" },
+    ),
+  ).toMatchObject({ kind: "refused", reason: "pending" });
+  expect(onCreated).toHaveBeenCalledOnce();
 });

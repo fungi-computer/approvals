@@ -23,6 +23,7 @@ import {
   type ApprovalRequest,
   type ApprovalAnswerer,
   type AutoApproveQuery,
+  type FullAccessChange,
 } from "../src/index.js";
 
 const action: ApprovalRequest = {
@@ -2087,4 +2088,315 @@ it("the creation hook runs once for a new record and never for replay, open join
     ),
   ).toMatchObject({ kind: "refused", reason: "pending" });
   expect(onCreated).toHaveBeenCalledOnce();
+});
+
+it("Full access is one per-Agent switch: owner-only, never an Agent's, and human-only requests still ask", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const make = (kind: "team" | "oyster") =>
+    new ApprovalLedger({
+      owner: fromNodeSqlite(database),
+      home: { kind, id: `${kind}:one` },
+      now: () => 10,
+    });
+  const human = (role: "owner" | "admin" | "member"): ApprovalAnswerer => ({
+    kind: "human",
+    memberId: `member:${role}`,
+    role,
+    actingForAgent: false,
+    mayUseOperation: true,
+  });
+  const bind = (ledger: ApprovalLedger, actor: ApprovalAnswerer) =>
+    ledger.capability({
+      actor: () => Promise.resolve(actor),
+      decision: () => Promise.resolve(),
+      setter: () =>
+        Promise.resolve(
+          actor.kind === "human" ? { ...actor, mayManageAgent: true } : actor,
+        ),
+    });
+  const team = make("team");
+  const owner = bind(team, human("owner"));
+  const external = { ...action, access: "external" } as const;
+
+  // A Team asks by default; the owner turns Full access on for one Agent only.
+  expect(await owner.getFullAccess({ agentId: "worker" })).toEqual({
+    agentId: "worker",
+    enabled: false,
+    exceptions: [],
+    canSet: true,
+  });
+  // A narrower per-App rule the owner set earlier is dropped, so the switch is truthful.
+  await owner.setAutoApprove({
+    scope: { agentId: "worker" },
+    family: { module: "app:notes", access: "write" },
+    enabled: false,
+  });
+  expect(
+    await owner.setFullAccess({ agentId: "worker", enabled: true }),
+  ).toEqual({
+    kind: "updated",
+    state: { agentId: "worker", enabled: true, exceptions: [], canSet: true },
+  });
+  for (const [index, request] of [action, external].entries())
+    expect(
+      await team.request({
+        ...request,
+        idempotencyKey: `on:${String(index)}`,
+      }),
+    ).toMatchObject({
+      record: { state: "approved", by: { kind: "policy" } },
+    });
+  // Another Agent still asks.
+  expect(
+    await team.request({
+      ...action,
+      requester: { ...action.requester, agentId: "other" },
+      idempotencyKey: "other",
+    }),
+  ).toMatchObject({ record: { state: "pending" } });
+  // A host-marked human-only request (publish, build, sandbox escape) still asks.
+  expect(
+    await team.request({
+      ...action,
+      requireHumanApproval: true,
+      idempotencyKey: "escape",
+    }),
+  ).toMatchObject({ record: { state: "pending" } });
+
+  // Admins, members, Agents and keys cannot change it.
+  for (const actor of [
+    human("admin"),
+    human("member"),
+    { kind: "agent" } as const,
+    { kind: "key" } as const,
+  ])
+    expect(
+      await bind(team, actor).setFullAccess({
+        agentId: "worker",
+        enabled: false,
+      }),
+    ).toMatchObject({ kind: "refused" });
+  expect(await owner.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: true,
+  });
+  await expect(
+    bind(team, { kind: "agent" }).getFullAccess({ agentId: "worker" }),
+  ).rejects.toThrow();
+
+  // Off again: the Agent asks.
+  await owner.setFullAccess({ agentId: "worker", enabled: false });
+  expect(
+    await team.request({ ...action, idempotencyKey: "off" }),
+  ).toMatchObject({ record: { state: "pending" } });
+
+  // Oyster is on by default, so its owner sees it on and can turn it off.
+  const oyster = make("oyster");
+  const oysterOwner = bind(oyster, human("owner"));
+  expect(await oysterOwner.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: true,
+  });
+  await oysterOwner.setFullAccess({ agentId: "worker", enabled: false });
+  expect(await oysterOwner.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: false,
+  });
+  expect(
+    await oyster.request({ ...action, idempotencyKey: "oyster" }),
+  ).toMatchObject({ record: { state: "pending" } });
+});
+
+const fullAccessHarness = (kind: "team" | "oyster" = "team") => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const audits: FullAccessChange[] = [];
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind, id: `${kind}:audit` },
+    now: () => 10,
+    audit: (change) => audits.push(change),
+  });
+  const bind = (actor: ApprovalAnswerer) =>
+    ledger.capability({
+      actor: () => Promise.resolve(actor),
+      decision: () => Promise.resolve(),
+      setter: () =>
+        Promise.resolve(
+          actor.kind === "human" ? { ...actor, mayManageAgent: true } : actor,
+        ),
+    });
+  const human = (
+    role: "owner" | "admin",
+    actingForAgent = false,
+  ): ApprovalAnswerer => ({
+    kind: "human",
+    memberId: `member:${role}`,
+    role,
+    actingForAgent,
+    mayUseOperation: true,
+  });
+  return { ledger, audits, bind, human, database };
+};
+
+it("Full access reports the Agent-wide rules only: a later per-App rule by a non-owner never hides or fakes it", async () => {
+  const { ledger, bind, human } = fullAccessHarness();
+  const owner = bind(human("owner"));
+  const admin = bind(human("admin"));
+  await owner.setFullAccess({ agentId: "worker", enabled: true });
+  // An admin with agent.manage may add a narrow "no" after the owner enabled it.
+  const no = {
+    scope: { agentId: "worker" },
+    family: { module: "app:notes", access: "write" },
+    enabled: false,
+  } as const;
+  expect(await admin.setAutoApprove(no)).toMatchObject({ kind: "updated" });
+  expect(await owner.getFullAccess({ agentId: "worker" })).toEqual({
+    agentId: "worker",
+    enabled: true,
+    exceptions: [
+      {
+        module: "app:notes",
+        access: "write",
+        enabled: false,
+        scope: "agent",
+      },
+    ],
+    canSet: true,
+  });
+  // The exception still wins for that App, and says so rather than hiding the switch.
+  expect(
+    await ledger.request({ ...action, idempotencyKey: "excepted" }),
+  ).toMatchObject({ record: { state: "pending" } });
+  // Off drops a per-App "yes" added later, keeps the "no".
+  await admin.setAutoApprove({
+    ...no,
+    family: { module: "app:other", access: "write" },
+    enabled: true,
+  });
+  expect(
+    await owner.setFullAccess({ agentId: "worker", enabled: false }),
+  ).toEqual({
+    kind: "updated",
+    state: {
+      agentId: "worker",
+      enabled: false,
+      exceptions: [
+        {
+          module: "app:notes",
+          access: "write",
+          enabled: false,
+          scope: "agent",
+        },
+      ],
+      canSet: true,
+    },
+  });
+  expect(
+    await ledger.request({
+      ...action,
+      module: "app:other",
+      idempotencyKey: "other-app",
+    }),
+  ).toMatchObject({ record: { state: "pending" } });
+});
+
+it("every Full access change is audited with who, which Agent, on or off, and what it dropped", async () => {
+  const { audits, bind, human } = fullAccessHarness();
+  const owner = bind(human("owner"));
+  await owner.setAutoApprove({
+    scope: { agentId: "worker" },
+    family: { module: "app:notes", access: "write" },
+    enabled: true,
+  });
+  await owner.setFullAccess({ agentId: "worker", enabled: true });
+  await owner.setFullAccess({ agentId: "worker", enabled: false });
+  // A refusal is not a change.
+  await bind(human("admin")).setFullAccess({
+    agentId: "worker",
+    enabled: true,
+  });
+  expect(audits).toEqual([
+    {
+      memberId: "member:owner",
+      agentId: "worker",
+      enabled: true,
+      dropped: [
+        {
+          module: "app:notes",
+          access: "write",
+          enabled: true,
+          scope: "agent",
+        },
+      ],
+    },
+    {
+      memberId: "member:owner",
+      agentId: "worker",
+      enabled: false,
+      dropped: [],
+    },
+  ]);
+});
+
+it("a member acting for an Agent cannot set or even be offered Full access", async () => {
+  const { audits, bind, human } = fullAccessHarness();
+  const acting = bind(human("owner", true));
+  expect(
+    await acting.setFullAccess({ agentId: "worker", enabled: true }),
+  ).toEqual({ kind: "refused", reason: "not-eligible" });
+  expect(await acting.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: false,
+    canSet: false,
+  });
+  expect(audits).toEqual([]);
+});
+
+it("turning it off deletes the Agent-wide rows; an explicit no is kept only where a home rule or default would leave it on, and deleting the Agent drops its rules", async () => {
+  const team = fullAccessHarness();
+  const owner = team.bind(team.human("owner"));
+  const rows = () =>
+    team.database.prepare("SELECT agent_id, enabled FROM approval_rules").all();
+  await owner.setFullAccess({ agentId: "worker", enabled: true });
+  expect(rows()).toHaveLength(2);
+  await owner.setFullAccess({ agentId: "worker", enabled: false });
+  // Team default is ask: nothing needs an explicit no.
+  expect(rows()).toEqual([]);
+
+  // Oyster defaults on, so the explicit no is the only way to switch it off,
+  // and deleting the Agent removes it again.
+  const oyster = fullAccessHarness("oyster");
+  const oysterOwner = oyster.bind(oyster.human("owner"));
+  await oysterOwner.setFullAccess({ agentId: "worker", enabled: false });
+  expect(await oysterOwner.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: false,
+  });
+  oyster.ledger.withdrawForAgent("worker");
+  expect(await oysterOwner.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: true,
+  });
+});
+
+it("home-wide per-App rules show as exceptions, so the dialog lists every App that still auto-approves while Full access is off", async () => {
+  const { bind, human, ledger } = fullAccessHarness();
+  const owner = bind(human("owner"));
+  await owner.setAutoApprove({
+    scope: { agentId: null },
+    family: { module: "app:notes", access: "write" },
+    enabled: true,
+  });
+  await owner.setFullAccess({ agentId: "worker", enabled: true });
+  await owner.setFullAccess({ agentId: "worker", enabled: false });
+  expect(await owner.getFullAccess({ agentId: "worker" })).toMatchObject({
+    enabled: false,
+    exceptions: [
+      { module: "app:notes", access: "write", enabled: true, scope: "home" },
+    ],
+  });
+  // It really does still auto-approve, and turning Full access on or off never drops it.
+  expect(
+    await ledger.request({ ...action, idempotencyKey: "home-yes" }),
+  ).toMatchObject({ record: { state: "approved", by: { kind: "policy" } } });
 });

@@ -11,13 +11,17 @@ import {
   ApprovalGetInputSchema,
   ApprovalListInputSchema,
   ApprovalAnswerInputSchema,
+  ApprovalAccessSchema,
   AutoApproveInputSchema,
+  FullAccessGetInputSchema,
+  FullAccessSetInputSchema,
   type ApprovalRecord,
   type Approvals,
   type ApprovalView,
   type ApprovalRefusal,
   type ApprovalAnswerInput,
   type AutoApproveInput,
+  type FullAccessState,
   type PendingApproval,
 } from "./contract.js";
 
@@ -41,6 +45,33 @@ const defaultAutoApprove = {
   oyster: true,
   local: true,
 } satisfies Readonly<Record<ApprovalHome["kind"], boolean>>;
+
+/** What one Full access change did, for the host's audit log. */
+export type FullAccessChange = Readonly<{
+  memberId: string;
+  agentId: string;
+  enabled: boolean;
+  dropped: FullAccessState["exceptions"];
+}>;
+
+/** The two Agent-wide rules that make Full access: every App, write and external. */
+function fullAccessRules(
+  agentId: string,
+  enabled: boolean,
+): readonly [AutoApproveInput, AutoApproveInput] {
+  return [
+    {
+      scope: { agentId },
+      family: { module: null, access: "write" },
+      enabled,
+    },
+    {
+      scope: { agentId },
+      family: { module: null, access: "external" },
+      enabled,
+    },
+  ];
+}
 
 /** A request is host-attested metadata and JSON bytes, never renderer-provided identity. */
 export type ApprovalRequest = Readonly<{
@@ -195,6 +226,8 @@ export class ApprovalLedger {
       now: () => number;
       /** Host-private dispatch target, committed in the same SQLite transaction as the record. */
       persistIntent?: (record: ApprovalRecord) => undefined;
+      /** Told after every Full access change: who, which Agent, on or off, and the per-App rules dropped. */
+      audit?: (change: FullAccessChange) => void;
     }>,
   ) {
     this.homeKey = JSON.stringify([options.home.kind, options.home.id]);
@@ -344,6 +377,22 @@ export class ApprovalLedger {
           onExcessProperty: "error",
         })(raw);
         return this.setAutoApprove(rule, await ruleSetter(rule));
+      },
+      getFullAccess: async (raw) => {
+        const { agentId } = Schema.decodeUnknownSync(FullAccessGetInputSchema, {
+          onExcessProperty: "error",
+        })(raw);
+        requireMember(await host.actor(null));
+        const setter = await ruleSetter(fullAccessRules(agentId, true)[0]);
+        return this.fullAccessState(agentId, setter);
+      },
+      setFullAccess: async (raw) => {
+        const { agentId, enabled } = Schema.decodeUnknownSync(
+          FullAccessSetInputSchema,
+          { onExcessProperty: "error" },
+        )(raw);
+        const setter = await ruleSetter(fullAccessRules(agentId, enabled)[0]);
+        return this.setFullAccess(agentId, enabled, setter);
       },
     };
   }
@@ -705,6 +754,118 @@ export class ApprovalLedger {
   }
 
   /**
+   * One Agent's Full access is the pair of Agent-wide rules (every App, write
+   * and external), as `selectAutoApprove` would read them. Per-App rules are
+   * reported apart as exceptions: someone with agent.manage may add one later,
+   * and it must neither hide nor fake the switch.
+   */
+  fullAccess(agentId: string): boolean {
+    return (["write", "external"] as const).every((access) => {
+      const wide = this.options.owner.sql
+        .exec(
+          "SELECT enabled FROM approval_rules WHERE home_key = ? AND access_class = ? AND module_id IS NULL AND (agent_id IS NULL OR agent_id = ?) ORDER BY (agent_id IS NOT NULL) DESC LIMIT 1",
+          this.homeKey,
+          access,
+          agentId,
+        )
+        .toArray()[0];
+      return wide === undefined
+        ? defaultAutoApprove[this.options.home.kind]
+        : Schema.decodeUnknownSync(
+            Schema.Struct({ enabled: Schema.Literals([0, 1]) }),
+          )(wide).enabled === 1;
+    });
+  }
+
+  /** This Agent's own per-App rules, in a stable order. */
+  private exceptions(agentId: string): FullAccessState["exceptions"] {
+    return this.options.owner.sql
+      .exec(
+        "SELECT agent_id, module_id, access_class, enabled FROM approval_rules WHERE home_key = ? AND (agent_id = ? OR agent_id IS NULL) AND module_id IS NOT NULL ORDER BY module_id, access_class, agent_id IS NULL",
+        this.homeKey,
+        agentId,
+      )
+      .toArray()
+      .map((raw) => {
+        const row = Schema.decodeUnknownSync(
+          Schema.Struct({
+            agent_id: Schema.NullOr(Schema.String),
+            module_id: Schema.String,
+            access_class: ApprovalAccessSchema,
+            enabled: Schema.Literals([0, 1]),
+          }),
+        )(raw);
+        return {
+          module: row.module_id,
+          access: row.access_class,
+          enabled: row.enabled === 1,
+          scope: row.agent_id === null ? ("home" as const) : ("agent" as const),
+        };
+      });
+  }
+
+  private fullAccessState(
+    agentId: string,
+    setter: ApprovalRuleSetter | null,
+  ): FullAccessState {
+    return {
+      agentId,
+      enabled: this.fullAccess(agentId),
+      exceptions: this.exceptions(agentId),
+      canSet: this.canManagePolicy(fullAccessRules(agentId, true)[0], setter),
+    };
+  }
+
+  /**
+   * Set both Agent-wide rules together. On drops that Agent's per-App rules.
+   * Off drops its per-App "yes" rules and its Agent-wide rows; an explicit
+   * "no" row is written only when a home-wide rule or default would otherwise
+   * leave it on. Only a human who may manage the whole home sets it. The
+   * change is reported to the host's audit with what it dropped.
+   */
+  setFullAccess(
+    agentId: string,
+    enabled: boolean,
+    setter: ApprovalRuleSetter | null,
+  ): Readonly<{ kind: "updated"; state: FullAccessState }> | ApprovalRefusal {
+    const rules = fullAccessRules(agentId, enabled);
+    if (!this.canManagePolicy(rules[0], setter) || setter?.kind !== "human")
+      return { kind: "refused", reason: "not-eligible" };
+    const dropped = this.options.owner.transactionSync(() => {
+      const gone = this.exceptions(agentId).filter(
+        (rule) => rule.scope === "agent" && (enabled || rule.enabled),
+      );
+      this.options.owner.sql.exec(
+        enabled
+          ? "DELETE FROM approval_rules WHERE home_key = ? AND agent_id = ? AND module_id IS NOT NULL"
+          : "DELETE FROM approval_rules WHERE home_key = ? AND agent_id = ? AND (module_id IS NULL OR enabled = 1)",
+        this.homeKey,
+        agentId,
+      );
+      if (enabled) for (const rule of rules) this.setAutoApprove(rule, setter);
+      else if (this.fullAccess(agentId))
+        for (const rule of rules) this.setAutoApprove(rule, setter);
+      return gone;
+    });
+    this.options.audit?.({
+      memberId: setter.memberId,
+      agentId,
+      enabled,
+      dropped,
+    });
+    return { kind: "updated", state: this.fullAccessState(agentId, setter) };
+  }
+
+  /** The Agent is gone: its rules go with it, so a reused id never inherits them. */
+  private deleteAgentRules(agentId: string): void {
+    this.options.owner.sql.exec(
+      "DELETE FROM approval_rules WHERE home_key = ? AND agent_id = ?",
+      this.homeKey,
+      agentId,
+    );
+  }
+
+  /**
    * Team: a rule for one Agent and one module needs live use of that family
    * and agent.manage on that Agent; any wider rule is the owner's alone.
    * Oyster and Local rules are owner-only.
@@ -841,6 +1002,7 @@ export class ApprovalLedger {
 
   /** The Agent is gone: every unanswered request it made ends, silently. One bounded batch. */
   withdrawForAgent(agentId: string): number {
+    this.deleteAgentRules(agentId);
     return this.withdrawMatching(
       "json_extract(record_json, '$.requester.agentId') = ?",
       agentId,

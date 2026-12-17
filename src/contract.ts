@@ -206,6 +206,32 @@ export const AutoApproveInputSchema = Schema.Struct({
   enabled: Schema.Boolean,
 });
 
+/** Which Agent's Full access to read. */
+export const FullAccessGetInputSchema = Schema.Struct({ agentId: Identity });
+/** One Agent's Full access: approve its App writes and outside actions without asking. */
+export const FullAccessStateSchema = Schema.Struct({
+  agentId: Identity,
+  /** The two Agent-wide rules only; per-App exceptions never change it. */
+  enabled: Schema.Boolean,
+  /** Per-App rules that still decide for that App: this Agent's own, and home-wide ones. */
+  exceptions: Schema.Array(
+    Schema.Struct({
+      module: Identity,
+      access: ApprovalAccessSchema,
+      enabled: Schema.Boolean,
+      /** This Agent's own rule, or one for every Agent in the home. */
+      scope: Schema.Literals(["agent", "home"]),
+    }),
+  ),
+  /** The current holder may change it; a disabled switch is not an authorization check. */
+  canSet: Schema.Boolean,
+});
+/** An explicit member choice for one Agent. An Agent can never send it. */
+export const FullAccessSetInputSchema = Schema.Struct({
+  agentId: Identity,
+  enabled: Schema.Boolean,
+});
+
 /** Durable approval visible to every renderer. */
 export type ApprovalRecord = typeof ApprovalRecordSchema.Type;
 /** Current holder's projection. A disabled button is not an authorization check. */
@@ -216,6 +242,10 @@ export type ApprovalListInput = typeof ApprovalListInputSchema.Type;
 export type ApprovalAnswerInput = typeof ApprovalAnswerInputSchema.Type;
 /** One per-home or per-Agent module/access rule. */
 export type AutoApproveInput = typeof AutoApproveInputSchema.Type;
+/** One per-App rule of an Agent that Full access does not override. */
+export type FullAccessException = FullAccessState["exceptions"][number];
+/** One Agent's Full access as the current holder sees it. */
+export type FullAccessState = typeof FullAccessStateSchema.Type;
 /** One typed refusal shared by answer/apply/policy entrypoints. */
 export type ApprovalRefusal = Readonly<{
   kind: "refused";
@@ -245,5 +275,20 @@ export type Approvals = Readonly<{
     input: AutoApproveInput,
   ): Promise<
     Readonly<{ kind: "updated"; rule: AutoApproveInput }> | ApprovalRefusal
+  >;
+  /** Whether this Agent runs with Full access, and whether the holder may change it. */
+  getFullAccess(
+    input: typeof FullAccessGetInputSchema.Type,
+  ): Promise<FullAccessState>;
+  /**
+   * Turn Full access on or off for one Agent. It approves the Agent's App
+   * writes and outside actions without asking; requests the host marks
+   * human-only (publishing, builds, spend, Team access) still ask. Turning it
+   * on drops the Agent's per-App rules; turning it off drops its per-App "yes" rules.
+   */
+  setFullAccess(
+    input: typeof FullAccessSetInputSchema.Type,
+  ): Promise<
+    Readonly<{ kind: "updated"; state: FullAccessState }> | ApprovalRefusal
   >;
 }>;

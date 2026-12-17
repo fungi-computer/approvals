@@ -5,6 +5,7 @@ export {
   ApprovalRefusalSchema,
   DEFAULT_APPROVAL_EXPIRY_MS,
   type AutoApproveQuery,
+  type FullAccessChange,
   type ApprovalHome,
   type ApprovalRequest,
   type ApprovalAnswerer,

@@ -23,9 +23,9 @@ new ApprovalLedger(options): ApprovalLedger;
 
 ###### Parameters
 
-| Parameter | Type                                                                                                                                                             |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `options` | `Readonly`\<\{ `owner`: `WatchdogSqliteOwner`; `home`: [`ApprovalHome`](#approvalhome); `now`: () => `number`; `persistIntent?`: (`record`) => `undefined`; \}\> |
+| Parameter | Type                                                                                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `options` | `Readonly`\<\{ `owner`: `WatchdogSqliteOwner`; `home`: [`ApprovalHome`](#approvalhome); `now`: () => `number`; `persistIntent?`: (`record`) => `undefined`; `audit?`: (`change`) => `void`; \}\> |
 
 ###### Returns
 
@@ -538,6 +538,91 @@ Policy changes are attributed; an Agent can never enable its own writes.
 `rule`: \{ `scope`: \{ `agentId`: `string` \| `null`; \}; `family`: \{ `module`:
 `string` \| `null`; `access`: `"write"` \| `"external"`; \}; `enabled`:
 `boolean`; \}; \}\>
+
+##### fullAccess()
+
+```ts
+fullAccess(agentId): boolean;
+```
+
+One Agent's Full access is the pair of Agent-wide rules (every App, write and
+external), as `selectAutoApprove` would read them. Per-App rules are reported
+apart as exceptions: someone with agent.manage may add one later, and it must
+neither hide nor fake the switch.
+
+###### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `agentId` | `string` |
+
+###### Returns
+
+`boolean`
+
+##### setFullAccess()
+
+```ts
+setFullAccess(
+   agentId,
+   enabled,
+   setter
+):
+  | Readonly<{
+  kind: "refused";
+  reason:   | "pending"
+     | "expired"
+     | "not-found"
+     | "not-eligible"
+     | "already-answered"
+     | "stale-revision"
+     | "declined"
+     | "fenced"
+     | "not-granted"
+     | "read-only"
+     | "not-executed"
+     | "in-flight"
+     | "outcome-unknown"
+     | "identity-conflict";
+  denialNote?: string;
+  refusalDetail?: string;
+  refusalCode?: "too_large";
+}>
+  | Readonly<{
+  kind: "updated";
+  state: {
+     agentId: string;
+     enabled: boolean;
+     exceptions: readonly object[];
+     canSet: boolean;
+  };
+}>;
+```
+
+Set both Agent-wide rules together. On drops that Agent's per-App rules. Off
+drops its per-App "yes" rules and its Agent-wide rows; an explicit "no" row is
+written only when a home-wide rule or default would otherwise leave it on. Only
+a human who may manage the whole home sets it. The change is reported to the
+host's audit with what it dropped.
+
+###### Parameters
+
+| Parameter | Type                                                  |
+| --------- | ----------------------------------------------------- |
+| `agentId` | `string`                                              |
+| `enabled` | `boolean`                                             |
+| `setter`  | [`ApprovalRuleSetter`](#approvalrulesetter) \| `null` |
+
+###### Returns
+
+\| `Readonly`\<\{ `kind`: `"refused"`; `reason`: \| `"pending"` \| `"expired"`
+\| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
+`"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
+`"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
+`"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
+`refusalCode?`: `"too_large"`; \}\> \| `Readonly`\<\{ `kind`: `"updated"`;
+`state`: \{ `agentId`: `string`; `enabled`: `boolean`; `exceptions`: readonly
+`object`[]; `canSet`: `boolean`; \}; \}\>
 
 ##### selectAutoApprove()
 
@@ -1351,6 +1436,26 @@ One per-home or per-Agent module/access rule.
 
 ---
 
+### FullAccessException
+
+```ts
+type FullAccessException = FullAccessState["exceptions"][number];
+```
+
+One per-App rule of an Agent that Full access does not override.
+
+---
+
+### FullAccessState
+
+```ts
+type FullAccessState = typeof FullAccessStateSchema.Type;
+```
+
+One Agent's Full access as the current holder sees it.
+
+---
+
 ### ApprovalRefusal
 
 ```ts
@@ -1484,6 +1589,25 @@ type Approvals = Readonly<{
         rule: AutoApproveInput;
       }>
   >;
+  getFullAccess: Promise<{
+    agentId: string;
+    enabled: boolean;
+    exceptions: readonly object[];
+    canSet: boolean;
+  }>;
+  setFullAccess: Promise<
+    | Readonly<{
+        kind: "refused";
+        reason: typeof ApprovalRefusalReasonSchema.Type;
+        denialNote?: typeof ApprovalDenialNoteSchema.Type;
+        refusalDetail?: typeof ApprovalRefusalDetailSchema.Type;
+        refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+      }>
+    | Readonly<{
+        kind: "updated";
+        state: FullAccessState;
+      }>
+  >;
 }>;
 ```
 
@@ -1501,6 +1625,21 @@ type ApprovalHome = Readonly<{
 ```
 
 Native owner of this ledger; the Local runtime supplies its own SQLite owner.
+
+---
+
+### FullAccessChange
+
+```ts
+type FullAccessChange = Readonly<{
+  memberId: string;
+  agentId: string;
+  enabled: boolean;
+  dropped: FullAccessState["exceptions"];
+}>;
+```
+
+What one Full access change did, for the host's audit log.
 
 ---
 
@@ -2238,6 +2377,54 @@ const AutoApproveInputSchema: Struct<{
 ```
 
 Explicit policy mutation. A false rule narrows a broader true rule.
+
+---
+
+### FullAccessGetInputSchema
+
+```ts
+const FullAccessGetInputSchema: Struct<{
+  agentId: String;
+}>;
+```
+
+Which Agent's Full access to read.
+
+---
+
+### FullAccessStateSchema
+
+```ts
+const FullAccessStateSchema: Struct<{
+  agentId: String;
+  enabled: Boolean;
+  exceptions: $Array<
+    Struct<{
+      module: String;
+      access: Literals<readonly ["write", "external"]>;
+      enabled: Boolean;
+      scope: Literals<readonly ["agent", "home"]>;
+    }>
+  >;
+  canSet: Boolean;
+}>;
+```
+
+One Agent's Full access: approve its App writes and outside actions without
+asking.
+
+---
+
+### FullAccessSetInputSchema
+
+```ts
+const FullAccessSetInputSchema: Struct<{
+  agentId: String;
+  enabled: Boolean;
+}>;
+```
+
+An explicit member choice for one Agent. An Agent can never send it.
 
 ---
 

@@ -1,5 +1,16 @@
 # @fungi.computer/approvals
 
+## 0.6.0
+
+### Minor Changes
+
+- Changes since 0.5.5:
+
+  - fix(approvals): required per-capability Full access decision, Oyster
+    human-only
+  - fix(approvals): truthful Full access, audit, human-only methods
+  - feat(approvals): per-Agent Full access on Hub and Oyster
+
 ## 0.5.5
 
 ### Patch Changes

@@ -214,3 +214,12 @@ this contract. An idempotent retry retains its original evidence: substituting,
 adding or removing descriptors under the same effect identity returns
 identity-conflict, never silently changes the reviewed image. Omitted and empty
 lists both mean no evidence.
+
+## Admitting a new record
+
+`ApprovalSubmitHost.admitNew` lets a host refuse a record this call would
+create, inside the ledger's write transaction. It returns plain words
+(`refusalDetail`) and may name a typed cause (`refusalCode`, such as
+`channel_approval_limit`). Replays and joins of an open record never call it.
+Because it runs in the same transaction as the insert, concurrent submissions
+cannot overfill a host's bound.

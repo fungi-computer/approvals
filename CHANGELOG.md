@@ -1,5 +1,21 @@
 # @fungi.computer/approvals
 
+## 0.6.1
+
+### Patch Changes
+
+- Changes since 0.6.0:
+
+  - fix(oyster): print an approval subject on a public card only when an App
+    wrote it
+  - fix(approvals): cap App writes from a channel and skip the cap for
+    policy-approved ones
+  - fix(approvals): derive guidance and defer sqlite decoders
+  - fix(approvals): release expired channel approval slots
+  - fix(approvals): bound pending channel approvals and agent admission
+
+- @fungi.computer/watchdog@0.2.5
+
 ## 0.6.0
 
 ### Minor Changes

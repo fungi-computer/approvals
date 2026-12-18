@@ -10,6 +10,7 @@ export {
   type ApprovalRequest,
   type ApprovalAnswerer,
   type ApprovalAdmission,
+  type ApprovalAdmissionRefusal,
   type ApprovalHostRefusal,
   type ApprovalRuleSetter,
   type ApprovalApplyHost,

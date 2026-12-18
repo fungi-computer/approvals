@@ -47,6 +47,12 @@ export const ApprovalDescriptionSchema = Schema.Struct({
   /** Host- or catalog-authored display copy, not identity or authorization. */
   subject: Schema.optionalKey(
     Schema.Struct({
+      /**
+       * Who wrote the copy: an "app" (a name and label an App's own manifest
+       * chose) or the "host" (Fungi built it, and it may name a private Site or
+       * repository). A public card prints the subject only for "app".
+       */
+      origin: Schema.Literals(["app", "host"]),
       displayName: Schema.String.check(
         Schema.isMinLength(1),
         Schema.isMaxLength(80),
@@ -117,8 +123,11 @@ export const ApprovalRefusalDetailSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(512),
 );
-/** The host's own typed cause for a not-executed refusal, when its detail alone is not enough. */
-export const ApprovalRefusalCodeSchema = Schema.Literal("too_large");
+/** The host's own typed cause for a refusal, when its detail alone is not enough. */
+export const ApprovalRefusalCodeSchema = Schema.Literals([
+  "too_large",
+  "channel_approval_limit",
+]);
 /** Bounded nonempty human feedback; user text, never approval authority. */
 export const ApprovalDenialNoteSchema = Schema.String.check(
   Schema.isMinLength(1),

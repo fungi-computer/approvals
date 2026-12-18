@@ -166,12 +166,17 @@ export type ApprovalApplyHost = Readonly<{
     }>,
   ) => Promise<ApprovalDispatchCompletion>;
 }>;
+/** Why a host refused to stage a new record: plain words plus an optional typed cause. */
+export type ApprovalAdmissionRefusal = Readonly<{
+  refusalDetail: string;
+  refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+}>;
 /** Only the submitting capability may attach evidence; never spread tool input here. */
 export type ApprovalSubmitHost = ApprovalApplyHost &
   Readonly<{
     evidence?: ApprovalEvidence;
     /** Synchronously gates only a record this call would create, inside its transaction. */
-    admitNew?: () => string | null;
+    admitNew?: () => ApprovalAdmissionRefusal | null;
     /** Synchronously register a new record after its inserts, in the same transaction; never called for replay or joins. */
     onCreated?: (record: ApprovalRecord) => undefined;
   }>;
@@ -241,6 +246,11 @@ export class ApprovalLedger {
     // Current reads remain strict: the superseded key is removed, never dual-read.
     options.owner.sql.exec(
       "UPDATE approval_records SET record_json = json_remove(json_set(record_json, '$.description.subject', json_extract(record_json, '$.description.app')), '$.description.app') WHERE json_type(record_json, '$.description.app') IS NOT NULL AND json_type(record_json, '$.description.subject') IS NULL",
+    );
+    // Subjects written before `origin` existed: Hub's own publications and
+    // builds are host copy, every other module's subject came from an App.
+    options.owner.sql.exec(
+      "UPDATE approval_records SET record_json = json_set(record_json, '$.description.subject.origin', CASE json_extract(record_json, '$.module') WHEN 'git.team.apps' THEN 'host' WHEN 'apps.build' THEN 'host' ELSE 'app' END) WHERE json_type(record_json, '$.description.subject') = 'object' AND json_type(record_json, '$.description.subject.origin') IS NULL",
     );
     options.owner.sql.exec(
       "CREATE INDEX IF NOT EXISTS approval_records_by_state ON approval_records (home_key, json_extract(record_json, '$.state'), record_id)",
@@ -539,9 +549,6 @@ export class ApprovalLedger {
             };
         }
       }
-      const refusalDetail = admitNew?.() ?? null;
-      if (refusalDetail !== null)
-        return { kind: "refused", reason: "pending", refusalDetail };
       const uncertain = this.uncertainAppWrite(request, inputSha256);
       if (uncertain !== null)
         return { kind: "record", record: uncertain, created: false };
@@ -554,6 +561,10 @@ export class ApprovalLedger {
             module: request.module,
             access: request.access,
           }));
+      // Only a record that will wait for a person counts against a pending cap.
+      const admission = autoApproved ? null : (admitNew?.() ?? null);
+      if (admission !== null)
+        return { kind: "refused", reason: "pending", ...admission };
       let description: ApprovalRecord["description"] = {
         title: (request.module + "." + request.operation).slice(0, 512),
         inputBytes: bytes.length,

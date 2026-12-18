@@ -1619,7 +1619,11 @@ it("a Team App retry cannot ask again for an identical write whose approved disp
   });
   const request = {
     ...action,
-    subject: { displayName: "Inkcap", operationLabel: "Save a file" },
+    subject: {
+      origin: "app" as const,
+      displayName: "Inkcap",
+      operationLabel: "Save a file",
+    },
   };
   const staged = await ledger.request(request);
   if (staged.kind !== "record") throw new Error("Approval was not staged");
@@ -1809,7 +1813,7 @@ it("migrates old description.app rows before strict list and claim recovery, wit
   for (const index of [0, 1]) {
     const staged = await ledger.request({
       ...action,
-      subject,
+      subject: { ...subject, origin: "app" as const },
       idempotencyKey: `old-${String(index)}`,
       inputJson: JSON.stringify({ index }),
     });
@@ -1845,7 +1849,10 @@ it("migrates old description.app rows before strict list and claim recovery, wit
   const page = await member.list({});
   expect(page.items).toHaveLength(2);
   for (const item of page.items) {
-    expect(item.record.description.subject).toEqual(subject);
+    expect(item.record.description.subject).toEqual({
+      ...subject,
+      origin: "app",
+    });
     expect(item.record.description).not.toHaveProperty("app");
   }
   expect(reopened.recoverClaims()).toMatchObject([
@@ -1998,15 +2005,24 @@ it("new-record admission refuses without payloads and never runs for replay or a
     home: { kind: "team", id: "admission" },
     now: () => 10,
   });
-  const admitNew = vi.fn<() => string | null>(() => "Queue full");
+  const refused = {
+    refusalCode: "channel_approval_limit" as const,
+    refusalDetail: "Queue full",
+  };
+  const admitNew = vi.fn<() => typeof refused | null>(() => refused);
   const host = { ...refusedHost, admitNew };
   const input = {
     ...action,
-    subject: { displayName: "Notes", operationLabel: "Create note" },
+    subject: {
+      origin: "app" as const,
+      displayName: "Notes",
+      operationLabel: "Create note",
+    },
   };
   expect(await ledger.submit(input, host)).toEqual({
     kind: "refused",
     reason: "pending",
+    refusalCode: "channel_approval_limit",
     refusalDetail: "Queue full",
   });
   expect(admitNew).toHaveBeenCalledOnce();
@@ -2019,7 +2035,7 @@ it("new-record admission refuses without payloads and never runs for replay or a
   expect(first.kind).toBe("pending_approval");
   expect(admitNew).toHaveBeenCalledTimes(2);
   admitNew.mockClear();
-  admitNew.mockReturnValue("Queue full");
+  admitNew.mockReturnValue(refused);
   expect(await ledger.submit(input, host)).toEqual(first);
   expect(
     await ledger.submit({ ...input, idempotencyKey: "joined-identity" }, host),
@@ -2073,7 +2089,11 @@ it("the creation hook runs once for a new record and never for replay, open join
   const host = { ...refusedHost, onCreated };
   const input = {
     ...action,
-    subject: { displayName: "Notes", operationLabel: "Create note" },
+    subject: {
+      origin: "app" as const,
+      displayName: "Notes",
+      operationLabel: "Create note",
+    },
   };
   const first = await ledger.submit(input, host);
   expect(first.kind).toBe("pending_approval");
@@ -2084,7 +2104,7 @@ it("the creation hook runs once for a new record and never for replay, open join
   expect(
     await ledger.submit(
       { ...input, idempotencyKey: "refused", inputJson: "null" },
-      { ...host, admitNew: () => "Full" },
+      { ...host, admitNew: () => ({ refusalDetail: "Full" }) },
     ),
   ).toMatchObject({ kind: "refused", reason: "pending" });
   expect(onCreated).toHaveBeenCalledOnce();
@@ -2399,4 +2419,62 @@ it("home-wide per-App rules show as exceptions, so the dialog lists every App th
   expect(
     await ledger.request({ ...action, idempotencyKey: "home-yes" }),
   ).toMatchObject({ record: { state: "approved", by: { kind: "policy" } } });
+});
+
+it("gives stored subjects the origin they never recorded: Hub's own modules are host copy", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const owner = fromNodeSqlite(database);
+  const options = {
+    owner,
+    home: { kind: "team" as const, id: "origin-migration" },
+    now: () => 10,
+  };
+  const ledger = new ApprovalLedger(options);
+  const subject = { displayName: "Garden", operationLabel: "Publish a Site" };
+  const modules = ["git.team.apps", "apps.build", "notes.write"];
+  const ids: string[] = [];
+  for (const module of modules) {
+    const staged = await ledger.request({
+      ...action,
+      module,
+      subject: { ...subject, origin: "app" },
+      idempotencyKey: `old-${module}`,
+      inputJson: JSON.stringify({ module }),
+    });
+    if (staged.kind !== "record") throw new Error(staged.reason);
+    ids.push(staged.record.recordId);
+    // A record written before `origin` existed carries no such key.
+    owner.sql.exec(
+      "UPDATE approval_records SET record_json=json_remove(record_json, '$.description.subject.origin') WHERE record_id=?",
+      staged.record.recordId,
+    );
+  }
+  const reopened = new ApprovalLedger(options);
+  const member = reopened.capability({
+    actor: () =>
+      Promise.resolve({
+        kind: "human",
+        memberId: "owner",
+        role: "owner",
+        actingForAgent: false,
+        mayUseOperation: true,
+      }),
+    decision: () => Promise.resolve(),
+  });
+  const page = await member.list({});
+  expect(
+    Object.fromEntries(
+      page.items.map((item) => [
+        item.record.module,
+        item.record.description.subject?.origin,
+      ]),
+    ),
+  ).toEqual({
+    "git.team.apps": "host",
+    "apps.build": "host",
+    "notes.write": "app",
+  });
 });

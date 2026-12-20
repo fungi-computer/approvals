@@ -1,5 +1,16 @@
 # @fungi.computer/approvals
 
+## 0.6.8
+
+### Patch Changes
+
+- Changes since 0.6.7:
+
+  - fix(tooling): pack each package once for every stranger proof
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.4.2
+
 ## 0.6.7
 
 ### Patch Changes

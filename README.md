@@ -121,13 +121,15 @@ as that call's result. Nothing is sent as a message.
 `submit` stages a write needing approval and returns a typed pending_approval
 status with its recordId and description; the host keeps that tool call open
 until the answer. A request staged with `expiresAt` (the waiting call's own
-deadline) never outlives the call: `withdraw` expires an unclaimed record when
-the call is cancelled or ends, and `withdrawWaiting` does so for every unclaimed
-record at native boot. On approval the ledger durably claims, rechecks the exact
-fence and requester's current Mycelium authority, dispatches the existing host
-operation at most once, and stores applied/denied/outcome_unknown. Auto-approve
-applies inline through the same record. No MuleTool.resume, Watchdog park/wake,
-stored tool suspension, or unsafe execute replay belongs to this model.
+deadline) never outlives the call: `withdraw` expires an unanswered record when
+the call is cancelled or ends. An approved call that ends before it runs keeps
+its approval and records why nothing ran. `withdrawWaiting` closes unclaimed
+calls at native boot with the restart cause. On approval the ledger durably
+claims, rechecks the exact fence and requester's current Mycelium authority,
+dispatches the existing host operation at most once, and stores
+applied/denied/outcome_unknown. Auto-approve applies inline through the same
+record. No MuleTool.resume, Watchdog park/wake, stored tool suspension, or
+unsafe execute replay belongs to this model.
 
 The member-bound capability exposes approvals.list/get/answer/setAutoApprove.
 Actors and live grants come from the host, never from request bodies. Reads are

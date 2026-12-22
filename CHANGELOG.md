@@ -1,5 +1,14 @@
 # @fungi.computer/approvals
 
+## 0.6.10
+
+### Patch Changes
+
+- Changes since 0.6.9:
+
+  - fix(approvals): distinguish interruption from denial in discord
+  - fix(approvals): preserve interrupted approval outcomes
+
 ## 0.6.9
 
 ### Patch Changes

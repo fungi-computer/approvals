@@ -915,11 +915,25 @@ export class ApprovalLedger {
     );
   }
 
-  /** Withdraw an unclaimed call; a claimed effect must retain its outcome record. */
-  withdraw(recordId: string): void {
+  /** Withdraw an unclaimed call, keeping an approval and why it could not run. */
+  withdraw(
+    recordId: string,
+    cause: "call-ended" | "restarted" = "call-ended",
+  ): void {
     this.options.owner.transactionSync(() => {
       const record = this.get(recordId);
       if (record?.state !== "pending" && record?.state !== "approved") return;
+      if (record.state === "approved") {
+        this.finishDenied(record, {
+          kind: "refused",
+          reason: "not-executed",
+          refusalDetail:
+            cause === "restarted"
+              ? "The server restarted before the waiting action could run."
+              : "The waiting call ended before the action could run.",
+        });
+        return;
+      }
       this.save({
         ...record,
         state: "expired",
@@ -946,7 +960,7 @@ export class ApprovalLedger {
         ...(module === undefined ? [] : [module]),
       )
       .toArray();
-    for (const row of rows) this.withdraw(decode(row).record_id);
+    for (const row of rows) this.withdraw(decode(row).record_id, "restarted");
     return rows.length;
   }
 
@@ -1270,7 +1284,8 @@ export class ApprovalLedger {
         this.homeKey,
       )
       .toArray();
-    for (const row of rows) this.withdraw(decodeRecordId(row).record_id);
+    for (const row of rows)
+      this.withdraw(decodeRecordId(row).record_id, "restarted");
     return rows.length;
   }
 
@@ -1410,13 +1425,18 @@ export class ApprovalLedger {
   }
 
   private finishDenied(
-    claimed: ApprovalRecord,
+    record: ApprovalRecord,
     refusal:
       ApprovalHostRefusal | Readonly<{ kind: "refused"; reason: "fenced" }>,
   ): ApprovalRefusal {
     return this.options.owner.transactionSync(() => {
-      const current = this.get(claimed.recordId);
-      if (current?.state !== "claimed" || current.revision !== claimed.revision)
+      const current = this.get(record.recordId);
+      if (
+        current === null ||
+        (current.state !== "claimed" && current.state !== "approved") ||
+        current.state !== record.state ||
+        current.revision !== record.revision
+      )
         return { kind: "refused", reason: "outcome-unknown" };
       const { reason } = refusal;
       const detail =

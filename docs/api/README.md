@@ -655,16 +655,17 @@ choice.
 ##### withdraw()
 
 ```ts
-withdraw(recordId): void;
+withdraw(recordId, cause?): void;
 ```
 
-Withdraw an unclaimed call; a claimed effect must retain its outcome record.
+Withdraw an unclaimed call, keeping an approval and why it could not run.
 
 ###### Parameters
 
-| Parameter  | Type     |
-| ---------- | -------- |
-| `recordId` | `string` |
+| Parameter  | Type                            | Default value  |
+| ---------- | ------------------------------- | -------------- |
+| `recordId` | `string`                        | `undefined`    |
+| `cause`    | `"call-ended"` \| `"restarted"` | `"call-ended"` |
 
 ###### Returns
 

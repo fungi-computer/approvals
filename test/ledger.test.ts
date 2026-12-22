@@ -97,7 +97,11 @@ it("withdrawal prevents a decided but unclaimed call from executing", async () =
         throw new Error("withdrawn call must not run");
       },
     }),
-  ).toEqual({ kind: "refused", reason: "expired" });
+  ).toEqual({
+    kind: "refused",
+    reason: "not-executed",
+    refusalDetail: "The waiting call ended before the action could run.",
+  });
 });
 
 it("Local defaults auto-approve ON without requiring containment", async () => {
@@ -1484,7 +1488,7 @@ it("native ready selection is home-local, bounded and leaves claims to apply", a
     expect(ready).not.toContain(foreignRecord.record.recordId);
 });
 
-it("boot withdrawal is bounded and expires only this home's unclaimed calls", async () => {
+it("boot withdrawal is bounded and preserves approvals only in this home's unclaimed calls", async () => {
   const database = new DatabaseSync(":memory:");
   onTestFinished(() => {
     database.close();
@@ -1519,7 +1523,19 @@ it("boot withdrawal is bounded and expires only this home's unclaimed calls", as
   expect(ledger.withdrawWaiting()).toBe(100);
   expect(ledger.withdrawWaiting()).toBe(1);
   expect(ledger.withdrawWaiting()).toBe(0);
-  expect(records.every((id) => ledger.get(id)?.state === "expired")).toBe(true);
+  for (const [ordinal, recordId] of records.entries()) {
+    expect(ledger.get(recordId)).toMatchObject(
+      ordinal % 2 === 0
+        ? { state: "expired", reason: "expired", by: null }
+        : {
+            state: "denied",
+            reason: "not-executed",
+            by: { kind: "policy" },
+            refusalDetail:
+              "The server restarted before the waiting action could run.",
+          },
+    );
+  }
   expect(foreign.get(live.record.recordId)?.state).toBe("approved");
 });
 

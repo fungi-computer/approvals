@@ -359,7 +359,11 @@ it("withdrawing an Agent's requests ends every unanswered one it made", async ()
   });
   expect(ledger.withdrawForAgent("agent-a")).toBe(2);
   expect(ledger.get(mine)?.state).toBe("expired");
-  expect(ledger.get(approved)?.state).toBe("expired");
+  expect(ledger.get(approved)).toMatchObject({
+    state: "denied",
+    reason: "not-executed",
+    refusalDetail: "The waiting call ended before the action could run.",
+  });
   expect(ledger.get(theirs)?.state).toBe("pending");
   expect(ledger.withdrawForAgent("agent-a")).toBe(0);
 });

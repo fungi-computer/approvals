@@ -124,12 +124,14 @@ until the answer. A request staged with `expiresAt` (the waiting call's own
 deadline) never outlives the call: `withdraw` expires an unanswered record when
 the call is cancelled or ends. An approved call that ends before it runs keeps
 its approval and records why nothing ran. `withdrawWaiting` closes unclaimed
-calls at native boot with the restart cause. On approval the ledger durably
-claims, rechecks the exact fence and requester's current Mycelium authority,
-dispatches the existing host operation at most once, and stores
-applied/denied/outcome_unknown. Auto-approve applies inline through the same
-record. No MuleTool.resume, Watchdog park/wake, stored tool suspension, or
-unsafe execute replay belongs to this model.
+calls at native boot as `withdrawn`, with the restart cause and any prior
+approval preserved. A withdrawal is neither a person's denial nor an expired
+deadline; `approvalWithdrawalText` describes that distinction for every host. On
+approval the ledger durably claims, rechecks the exact fence and requester's
+current Mycelium authority, dispatches the existing host operation at most once,
+and stores applied/denied/outcome_unknown. Auto-approve applies inline through
+the same record. No MuleTool.resume, Watchdog park/wake, stored tool suspension,
+or unsafe execute replay belongs to this model.
 
 The member-bound capability exposes approvals.list/get/answer/setAutoApprove.
 Actors and live grants come from the host, never from request bodies. Reads are

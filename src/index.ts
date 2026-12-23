@@ -1,5 +1,8 @@
 export * from "./contract.js";
-export { denialFeedbackOpening } from "./denial-message.js";
+export {
+  denialFeedbackOpening,
+  approvalWithdrawalText,
+} from "./denial-message.js";
 export {
   ApprovalLedger,
   ApprovalRefusalSchema,
@@ -18,3 +21,9 @@ export {
   type ApprovalDispatchCompletion,
   type ApprovalApplyResult,
 } from "./ledger.js";
+
+export {
+  approvalDisplayText,
+  escapeApprovalQuote,
+  visibleApprovalText,
+} from "./text.js";

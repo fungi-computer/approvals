@@ -460,7 +460,8 @@ export class ApprovalLedger {
         return { kind: "applied", record, output: decodeJson(output) };
       }
       case "denied":
-        return this.deniedResult(record);
+      case "withdrawn":
+        return this.refusedResult(record);
       case "expired":
         return { kind: "refused", reason: "expired" };
       case "outcome_unknown":
@@ -915,7 +916,7 @@ export class ApprovalLedger {
     );
   }
 
-  /** Withdraw an unclaimed call, keeping an approval and why it could not run. */
+  /** End an unclaimed call, keeping its decision and why it could not run. */
   withdraw(
     recordId: string,
     cause: "call-ended" | "restarted" = "call-ended",
@@ -923,14 +924,18 @@ export class ApprovalLedger {
     this.options.owner.transactionSync(() => {
       const record = this.get(recordId);
       if (record?.state !== "pending" && record?.state !== "approved") return;
-      if (record.state === "approved") {
-        this.finishDenied(record, {
-          kind: "refused",
+      if (record.state === "approved" || cause === "restarted") {
+        this.save({
+          ...record,
+          state: "withdrawn",
           reason: "not-executed",
+          withdrawalCause: cause,
           refusalDetail:
             cause === "restarted"
               ? "The server restarted before the waiting action could run."
               : "The waiting call ended before the action could run.",
+          updatedAt: this.options.now(),
+          revision: record.revision + 1,
         });
         return;
       }
@@ -1103,7 +1108,7 @@ export class ApprovalLedger {
     );
     return this.options.owner.sql
       .exec(
-        "SELECT d.record_id AS record_id, d.attempts AS attempts, d.cause AS cause FROM approval_deliveries d JOIN approval_records r ON r.home_key = d.home_key AND r.record_id = d.record_id WHERE d.home_key = ? AND d.state = 'owed' AND d.next_at <= ? AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'expired', 'outcome_unknown') ORDER BY d.record_id LIMIT ?",
+        "SELECT d.record_id AS record_id, d.attempts AS attempts, d.cause AS cause FROM approval_deliveries d JOIN approval_records r ON r.home_key = d.home_key AND r.record_id = d.record_id WHERE d.home_key = ? AND d.state = 'owed' AND d.next_at <= ? AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'withdrawn', 'expired', 'outcome_unknown') ORDER BY d.record_id LIMIT ?",
         this.homeKey,
         this.options.now(),
         limit,
@@ -1122,7 +1127,7 @@ export class ApprovalLedger {
   nextDeliveryAt(): number | null {
     const row = this.options.owner.sql
       .exec(
-        "SELECT MIN(d.next_at) AS due FROM approval_deliveries d JOIN approval_records r ON r.home_key = d.home_key AND r.record_id = d.record_id WHERE d.home_key = ? AND d.state = 'owed' AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'expired', 'outcome_unknown')",
+        "SELECT MIN(d.next_at) AS due FROM approval_deliveries d JOIN approval_records r ON r.home_key = d.home_key AND r.record_id = d.record_id WHERE d.home_key = ? AND d.state = 'owed' AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'withdrawn', 'expired', 'outcome_unknown')",
         this.homeKey,
       )
       .toArray()[0];
@@ -1168,7 +1173,7 @@ export class ApprovalLedger {
     );
     return this.options.owner.sql
       .exec(
-        "SELECT h.record_id AS record_id, h.attempts AS attempts FROM approval_holds h JOIN approval_records r ON r.home_key = h.home_key AND r.record_id = h.record_id WHERE h.home_key = ? AND h.state = 'held' AND h.next_at <= ? AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'expired', 'outcome_unknown') ORDER BY h.record_id LIMIT ?",
+        "SELECT h.record_id AS record_id, h.attempts AS attempts FROM approval_holds h JOIN approval_records r ON r.home_key = h.home_key AND r.record_id = h.record_id WHERE h.home_key = ? AND h.state = 'held' AND h.next_at <= ? AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'withdrawn', 'expired', 'outcome_unknown') ORDER BY h.record_id LIMIT ?",
         this.homeKey,
         this.options.now(),
         limit,
@@ -1185,7 +1190,7 @@ export class ApprovalLedger {
   nextReleaseAt(): number | null {
     const row = this.options.owner.sql
       .exec(
-        "SELECT MIN(h.next_at) AS due FROM approval_holds h JOIN approval_records r ON r.home_key = h.home_key AND r.record_id = h.record_id WHERE h.home_key = ? AND h.state = 'held' AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'expired', 'outcome_unknown')",
+        "SELECT MIN(h.next_at) AS due FROM approval_holds h JOIN approval_records r ON r.home_key = h.home_key AND r.record_id = h.record_id WHERE h.home_key = ? AND h.state = 'held' AND json_extract(r.record_json, '$.state') IN ('applied', 'denied', 'withdrawn', 'expired', 'outcome_unknown')",
         this.homeKey,
       )
       .toArray()[0];
@@ -1336,7 +1341,8 @@ export class ApprovalLedger {
       }
       if (record.state === "expired")
         return { kind: "refused", reason: "expired" } satisfies ApprovalRefusal;
-      if (record.state === "denied") return this.deniedResult(record);
+      if (record.state === "denied" || record.state === "withdrawn")
+        return this.refusedResult(record);
       if (record.state === "claimed")
         return {
           kind: "refused",
@@ -1484,7 +1490,7 @@ export class ApprovalLedger {
     });
   }
 
-  private deniedResult(record: ApprovalRecord): ApprovalRefusal {
+  private refusedResult(record: ApprovalRecord): ApprovalRefusal {
     let refusal: ApprovalRefusal = {
       kind: "refused",
       reason: record.reason ?? "declined",
@@ -1493,7 +1499,7 @@ export class ApprovalLedger {
       refusal = { ...refusal, refusalDetail: record.refusalDetail };
     if (record.refusalCode !== undefined)
       refusal = { ...refusal, refusalCode: record.refusalCode };
-    return record.denialNote === undefined
+    return record.reason !== "declined" || record.denialNote === undefined
       ? refusal
       : { ...refusal, denialNote: record.denialNote };
   }

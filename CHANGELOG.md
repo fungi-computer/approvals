@@ -1,5 +1,16 @@
 # @fungi.computer/approvals
 
+## 0.6.11
+
+### Patch Changes
+
+- Changes since 0.6.10:
+
+  - fix(approvals): distinguish lifecycle withdrawal from denial
+  - fix(parakeet): include approval text in packed consumers
+  - fix(approvals): show hidden characters in approval data
+  - fix(approvals): explain unanswered calls ended by restart
+
 ## 0.6.10
 
 ### Patch Changes

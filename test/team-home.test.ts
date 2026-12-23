@@ -3,6 +3,8 @@ import { fromNodeSqlite } from "@fungi.computer/watchdog/node-sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   ApprovalLedger,
+  approvalWithdrawalText,
+  denialFeedbackOpening,
   type ApprovalAnswerer,
   type ApprovalApplyHost,
   type ApprovalRequest,
@@ -337,7 +339,7 @@ it("withdrawing a Session's requests ends only its own unanswered ones up to the
   expect(ledger.nextDeliveryAt()).toBeNull();
 });
 
-it("withdrawing an Agent's requests ends every unanswered one it made", async () => {
+it("withdrawing an Agent's requests preserves approval without inventing a denial", async () => {
   const { ledger } = teamLedger();
   const mine = await stage(ledger, { idempotencyKey: "a" });
   const approved = await stage(ledger, {
@@ -360,10 +362,18 @@ it("withdrawing an Agent's requests ends every unanswered one it made", async ()
   expect(ledger.withdrawForAgent("agent-a")).toBe(2);
   expect(ledger.get(mine)?.state).toBe("expired");
   expect(ledger.get(approved)).toMatchObject({
-    state: "denied",
+    state: "withdrawn",
     reason: "not-executed",
+    withdrawalCause: "call-ended",
+    by: { kind: "human", memberId: ownerAnswerer.memberId },
     refusalDetail: "The waiting call ended before the action could run.",
   });
+  const record = ledger.get(approved);
+  if (record === null) throw new Error("Missing withdrawn approval");
+  expect(denialFeedbackOpening(record, "the owner")).toBeNull();
+  expect(approvalWithdrawalText(record)).toBe(
+    "The request was approved, but was withdrawn when its waiting call ended. Nothing ran.",
+  );
   expect(ledger.get(theirs)?.state).toBe("pending");
   expect(ledger.withdrawForAgent("agent-a")).toBe(0);
 });

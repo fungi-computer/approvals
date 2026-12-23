@@ -10,6 +10,8 @@ import { fromNodeSqlite } from "@fungi.computer/watchdog/node-sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   ApprovalLedger,
+  denialFeedbackOpening,
+  approvalWithdrawalText,
   ApprovalViewSchema,
   ApprovalAnswerInputSchema,
   MAX_APPROVAL_DENIAL_NOTE_LENGTH,
@@ -1524,17 +1526,13 @@ it("boot withdrawal is bounded and preserves approvals only in this home's uncla
   expect(ledger.withdrawWaiting()).toBe(1);
   expect(ledger.withdrawWaiting()).toBe(0);
   for (const [ordinal, recordId] of records.entries()) {
-    expect(ledger.get(recordId)).toMatchObject(
-      ordinal % 2 === 0
-        ? { state: "expired", reason: "expired", by: null }
-        : {
-            state: "denied",
-            reason: "not-executed",
-            by: { kind: "policy" },
-            refusalDetail:
-              "The server restarted before the waiting action could run.",
-          },
-    );
+    expect(ledger.get(recordId)).toMatchObject({
+      state: "withdrawn",
+      reason: "not-executed",
+      by: ordinal % 2 === 0 ? null : { kind: "policy" },
+      refusalDetail:
+        "The server restarted before the waiting action could run.",
+    });
   }
   expect(foreign.get(live.record.recordId)?.state).toBe("approved");
 });
@@ -2493,4 +2491,92 @@ it("gives stored subjects the origin they never recorded: Hub's own modules are 
     "apps.build": "host",
     "notes.write": "app",
   });
+});
+
+it.each([
+  ["\u202e", "\\u202e"],
+  ["\u200b", "\\u200b"],
+  ["\u3164", "\\u3164"],
+  ["\u2800", "\\u2800"],
+  ["\u{e0061}", "\\udb40\\udc61"],
+])(
+  "quotes invisible denial characters after the real producer records them: %s",
+  async (invisible, escaped) => {
+    const database = new DatabaseSync(":memory:");
+    onTestFinished(() => {
+      database.close();
+    });
+    const ledger = new ApprovalLedger({
+      owner: fromNodeSqlite(database),
+      home: { kind: "team", id: "quoted-denial" },
+      now: () => 10,
+    });
+    const staged = await ledger.request(action);
+    if (staged.kind !== "record") throw new Error(staged.reason);
+    const note = `Before${invisible}after`;
+    const answer = ledger.answer(
+      {
+        recordId: staged.record.recordId,
+        decision: "deny",
+        expectedRevision: staged.record.revision,
+        denialNote: note,
+      },
+      {
+        kind: "human",
+        memberId: "member:owner",
+        role: "owner",
+        actingForAgent: false,
+        mayUseOperation: true,
+      },
+    );
+    expect(answer.kind).toBe("answered");
+    const saved = ledger.get(staged.record.recordId);
+    if (saved === null) throw new Error("Missing recorded denial");
+    const quoted = denialFeedbackOpening(saved, "Owner");
+    expect(quoted).not.toContain(invisible);
+    expect(quoted).toContain(escaped);
+  },
+);
+
+it("restart withdrawal is distinct from a person's denial and never dispatches", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "local", id: "withdrawal-not-denial" },
+    now: () => 10,
+  });
+  const staged = await ledger.request({
+    ...action,
+    requireHumanApproval: true,
+    expiresAt: 1_000,
+  });
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  ledger.withdrawWaiting();
+  const record = ledger.get(staged.record.recordId);
+  if (record === null) throw new Error("Missing withdrawn record");
+  expect(record.state).toBe("withdrawn");
+  expect(record.by).toBeNull();
+  expect(denialFeedbackOpening(record, "the user")).toBeNull();
+  expect(approvalWithdrawalText(record)).toBe(
+    "The request was withdrawn when the server restarted. Nothing ran.",
+  );
+  expect(ledger.outcome(record)).toMatchObject({
+    kind: "refused",
+    reason: "not-executed",
+  });
+  const dispatch = vi.fn<ApprovalApplyHost["dispatch"]>();
+  await expect(
+    ledger.apply(record.recordId, {
+      recheck: () =>
+        Promise.resolve({
+          kind: "authorized",
+          authorityFence: action.authorityFence,
+        }),
+      dispatch,
+    }),
+  ).resolves.toMatchObject({ kind: "refused", reason: "not-executed" });
+  expect(dispatch).not.toHaveBeenCalled();
 });

@@ -96,6 +96,7 @@ export const ApprovalStateSchema = Schema.Literals([
   "claimed",
   "applied",
   "denied",
+  "withdrawn",
   "expired",
   "outcome_unknown",
 ]);
@@ -172,6 +173,10 @@ export const ApprovalRecordSchema = Schema.Struct({
     ]),
   ),
   reason: Schema.NullOr(ApprovalRefusalReasonSchema),
+  /** A waiting call ended without an effect; never a person's denial or a timeout. */
+  withdrawalCause: Schema.optionalKey(
+    Schema.Literals(["restarted", "call-ended"]),
+  ),
   refusalDetail: Schema.optionalKey(ApprovalRefusalDetailSchema),
   refusalCode: Schema.optionalKey(ApprovalRefusalCodeSchema),
   denialNote: Schema.optionalKey(ApprovalDenialNoteSchema),

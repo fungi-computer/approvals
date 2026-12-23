@@ -262,6 +262,9 @@ export class ApprovalLedger {
       "CREATE TABLE IF NOT EXISTS approval_commands (home_key TEXT NOT NULL, record_id TEXT NOT NULL, command_id TEXT NOT NULL, PRIMARY KEY (home_key, record_id, command_id))",
     );
     options.owner.sql.exec(
+      "CREATE TABLE IF NOT EXISTS approval_delivery_work (home_key TEXT NOT NULL, record_id TEXT NOT NULL, unknown_cause INTEGER NOT NULL CHECK (unknown_cause IN (0,1)), PRIMARY KEY (home_key, record_id))",
+    );
+    options.owner.sql.exec(
       "CREATE TABLE IF NOT EXISTS approval_holds (home_key TEXT NOT NULL, record_id TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, PRIMARY KEY (home_key, record_id))",
     );
     options.owner.sql.exec(
@@ -625,6 +628,8 @@ export class ApprovalLedger {
         recordId,
         request.inputJson,
       );
+      if (request.commandId !== undefined)
+        this.recordAskingWork(recordId, request.commandId);
       onCreated?.(record);
       return { kind: "record", record, created: true };
     });
@@ -1066,14 +1071,76 @@ export class ApprovalLedger {
    * The requester was told this request is waiting: the home now owes it
    * exactly one follow-up once the record ends. Asking again changes nothing.
    */
+  deliveryAdmission(
+    recordId: string,
+    commandId: string | null,
+  ): ApprovalAdmissionRefusal | null {
+    const state = Schema.decodeUnknownSync(
+      Schema.Struct({
+        count: Schema.Int,
+        unknown_cause: Schema.Int,
+        replay: Schema.Int,
+      }),
+    )(
+      this.options.owner.sql
+        .exec(
+          `SELECT COUNT(*) AS count,
+       COALESCE((SELECT unknown_cause FROM approval_delivery_work WHERE home_key=? AND record_id=?),
+         CASE WHEN EXISTS (SELECT 1 FROM approval_deliveries WHERE home_key=? AND record_id=?) THEN 1 ELSE 0 END) AS unknown_cause,
+       EXISTS (SELECT 1 FROM approval_commands WHERE home_key=? AND record_id=? AND command_id=?) AS replay
+       FROM approval_commands WHERE home_key=? AND record_id=?`,
+          this.homeKey,
+          recordId,
+          this.homeKey,
+          recordId,
+          this.homeKey,
+          recordId,
+          commandId,
+          this.homeKey,
+          recordId,
+        )
+        .toArray()[0],
+    );
+    if (state.replay === 1 || (commandId === null && state.unknown_cause === 1))
+      return null;
+    return state.count + state.unknown_cause < 128
+      ? null
+      : {
+          refusalDetail:
+            "This approval already serves 128 requests. Wait for its result before asking again.",
+        };
+  }
+
+  /** Atomically record the promised result and its complete set of asking work. */
   expectDelivery(recordId: string, commandId: string | null): void {
+    this.options.owner.transactionSync(() => {
+      this.recordAskingWork(recordId, commandId);
+      this.options.owner.sql.exec(
+        "INSERT OR IGNORE INTO approval_deliveries (home_key, record_id, state, attempts, next_at) VALUES (?, ?, 'owed', 0, 0)",
+        this.homeKey,
+        recordId,
+      );
+    });
+  }
+
+  private recordAskingWork(recordId: string, commandId: string | null): void {
+    // A new tracked delivery knows all its asking references. An older delivery
+    // without this fact remains unknown; an unidentified join cannot be undone.
     this.options.owner.sql.exec(
-      "INSERT OR IGNORE INTO approval_deliveries (home_key, record_id, state, attempts, next_at) VALUES (?, ?, 'owed', 0, 0)",
+      `INSERT INTO approval_delivery_work (home_key,record_id,unknown_cause)
+         VALUES (?,?,CASE WHEN ? IS NULL OR (
+           EXISTS (SELECT 1 FROM approval_deliveries WHERE home_key=? AND record_id=?)
+           AND NOT EXISTS (SELECT 1 FROM approval_delivery_work WHERE home_key=? AND record_id=?)
+         ) THEN 1 ELSE 0 END)
+         ON CONFLICT(home_key,record_id) DO UPDATE SET unknown_cause=MAX(unknown_cause,excluded.unknown_cause)`,
+      this.homeKey,
+      recordId,
+      commandId,
+      this.homeKey,
+      recordId,
       this.homeKey,
       recordId,
     );
-    // A second command asking for the same open card is recorded too: the card
-    // outlives the first command's cancel while another still wants it.
     if (commandId !== null)
       this.options.owner.sql.exec(
         "INSERT OR IGNORE INTO approval_commands (home_key, record_id, command_id) VALUES (?, ?, ?)",
@@ -1081,6 +1148,37 @@ export class ApprovalLedger {
         recordId,
         commandId,
       );
+  }
+
+  /** Every asking work stays a cause of the one outcome notice, including joins. */
+  deliveryCommandIds(recordId: string): readonly (string | null)[] {
+    const decode = Schema.decodeUnknownSync(
+      Schema.Struct({ command_id: Schema.String }),
+    );
+    const marker = this.options.owner.sql
+      .exec(
+        "SELECT unknown_cause FROM approval_delivery_work WHERE home_key=? AND record_id=?",
+        this.homeKey,
+        recordId,
+      )
+      .toArray()[0];
+    const unknown =
+      marker === undefined ||
+      Schema.decodeUnknownSync(Schema.Struct({ unknown_cause: Schema.Int }))(
+        marker,
+      ).unknown_cause === 1;
+    const ids = new Set<string | null>(unknown ? [null] : []);
+    const rows = this.options.owner.sql
+      .exec(
+        "SELECT command_id FROM approval_commands WHERE home_key=? AND record_id=? ORDER BY command_id LIMIT 129",
+        this.homeKey,
+        recordId,
+      )
+      .toArray();
+    for (const row of rows) ids.add(decode(row).command_id);
+    if (ids.size > 128)
+      throw new Error("An approval outcome has more than 128 asking works");
+    return ids.size === 0 ? [null] : [...ids];
   }
 
   /** Keep the App's own words for a write that failed, so a restart cannot lose them. */
@@ -1524,6 +1622,28 @@ export class ApprovalLedger {
       this.homeKey,
       record.recordId,
     );
+  }
+
+  /** A waiting shared write must disclose an outside or unknown co-requester. */
+  noteSource(
+    recordId: string,
+    source: ApprovalRecord["description"]["source"],
+  ): void {
+    if (source === undefined || source.kind === "session") return;
+    this.options.owner.transactionSync(() => {
+      const record = this.get(recordId);
+      if (record?.state !== "pending") return;
+      // A member's replay cannot erase a known outside requester. Keep its attestation.
+      if (record.description.source?.kind === "channel") return;
+      if (JSON.stringify(record.description.source) === JSON.stringify(source))
+        return;
+      this.save({
+        ...record,
+        description: { ...record.description, source },
+        revision: record.revision + 1,
+        updatedAt: this.options.now(),
+      });
+    });
   }
 
   /** Read a record from this home only; the maintained decoder owns stored JSON. */

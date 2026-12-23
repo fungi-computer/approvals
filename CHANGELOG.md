@@ -1,5 +1,15 @@
 # @fungi.computer/approvals
 
+## 0.6.12
+
+### Patch Changes
+
+- Changes since 0.6.11:
+
+  - fix(agents): preserve approval channel labels and origin proofs
+  - fix(agent): preserve outside causes in replies and approval receipts
+  - fix(agent): retain host provenance across durable work
+
 ## 0.6.11
 
 ### Patch Changes

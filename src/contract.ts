@@ -34,7 +34,19 @@ export const ApprovalRequesterSchema = Schema.Struct({
 /** Origin attested by the host, separate from App input and display labels. */
 export const ApprovalProvenanceSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("session") }),
-  Schema.Struct({ kind: Schema.Literal("channel"), provider: Identity }),
+  Schema.Struct({
+    kind: Schema.Literal("channel"),
+    provider: Identity,
+    via: Schema.optionalKey(
+      Schema.Array(Identity).check(Schema.isMaxLength(8)),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("unknown"),
+    via: Schema.optionalKey(
+      Schema.Array(Identity).check(Schema.isMaxLength(8)),
+    ),
+  }),
 ]);
 /** Missing attestation is unknown; renderers must never infer it from input. */
 export type ApprovalProvenance = typeof ApprovalProvenanceSchema.Type;

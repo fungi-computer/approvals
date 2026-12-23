@@ -2580,3 +2580,37 @@ it("restart withdrawal is distinct from a person's denial and never dispatches",
   ).resolves.toMatchObject({ kind: "refused", reason: "not-executed" });
   expect(dispatch).not.toHaveBeenCalled();
 });
+
+it("keeps every asking work and an unidentified join in the outcome's durable causes", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const open = () =>
+    new ApprovalLedger({
+      owner: fromNodeSqlite(database),
+      home: { kind: "team", id: "receipt-causes" },
+      now: () => 10,
+    });
+  const ledger = open();
+  const staged = await ledger.request({
+    ...action,
+    requireHumanApproval: true,
+  });
+  if (staged.kind !== "record") throw new Error("Missing waiting approval");
+  ledger.expectDelivery(staged.record.recordId, "member-work");
+  expect(ledger.deliveryCommandIds(staged.record.recordId)).toEqual([
+    "member-work",
+  ]);
+  ledger.expectDelivery(staged.record.recordId, "outside-work");
+  expect(open().deliveryCommandIds(staged.record.recordId)).toEqual([
+    "member-work",
+    "outside-work",
+  ]);
+  ledger.expectDelivery(staged.record.recordId, null);
+  expect(open().deliveryCommandIds(staged.record.recordId)).toEqual([
+    null,
+    "member-work",
+    "outside-work",
+  ]);
+});

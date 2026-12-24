@@ -20,6 +20,7 @@ import {
   type ApprovalView,
   type ApprovalRefusal,
   type ApprovalAnswerInput,
+  type ApprovalListInput,
   type AutoApproveInput,
   type FullAccessState,
   type PendingApproval,
@@ -335,14 +336,13 @@ export class ApprovalLedger {
         })(raw);
         requireMember(await host.actor(null));
         const limit = input.limit ?? 100;
+        const wanted = listedState(input.state, this.options.now());
         const rows = this.options.owner.sql
           .exec(
-            "SELECT record_json FROM approval_records WHERE home_key = ? AND record_id > ? AND (? IS NULL OR CASE WHEN json_extract(record_json, '$.state') = 'pending' AND json_extract(record_json, '$.expiresAt') <= ? THEN 'expired' ELSE json_extract(record_json, '$.state') END = ?) ORDER BY record_id LIMIT ?",
+            `SELECT record_json FROM approval_records WHERE home_key = ? AND record_id > ?${wanted.sql} ORDER BY record_id LIMIT ?`,
             this.homeKey,
             input.cursor ?? "",
-            input.state ?? null,
-            this.options.now(),
-            input.state ?? null,
+            ...wanted.values,
             limit + 1,
           )
           .toArray()
@@ -1671,4 +1671,24 @@ export class ApprovalLedger {
       return expired;
     });
   }
+}
+
+/**
+ * The rows of one listed state. A request past its deadline still says pending
+ * until it is read, and is listed as expired. The state stands alone in each
+ * comparison so `approval_records_by_state` finds the rows: a list of what is
+ * waiting never reads the answered ones, which are kept for good.
+ */
+function listedState(state: ApprovalListInput["state"], now: number) {
+  const is = "json_extract(record_json, '$.state') =";
+  const deadline = "json_extract(record_json, '$.expiresAt')";
+  if (state === undefined) return { sql: "", values: [] };
+  if (state === "pending")
+    return { sql: ` AND ${is} 'pending' AND ${deadline} > ?`, values: [now] };
+  if (state === "expired")
+    return {
+      sql: ` AND (${is} 'expired' OR (${is} 'pending' AND ${deadline} <= ?))`,
+      values: [now],
+    };
+  return { sql: ` AND ${is} ?`, values: [state] };
 }

@@ -11,19 +11,23 @@ const ledger = new ApprovalLedger({
 });
 const staged = await ledger.request(JSON.parse(process.argv[3]));
 if (staged.kind !== "record") throw new Error(staged.reason);
-ledger.answer(
+const owner = {
+  kind: "human",
+  memberId: "member:owner",
+  role: "owner",
+  actingForAgent: false,
+  mayUseOperation: true,
+};
+const shown = await ledger.review(staged.record.recordId, owner);
+if (shown.kind !== "review") throw new Error(shown.reason);
+await ledger.answer(
   {
     recordId: staged.record.recordId,
     decision: "approve",
     expectedRevision: 1,
+    fingerprint: shown.fingerprint,
   },
-  {
-    kind: "human",
-    memberId: "member:owner",
-    role: "owner",
-    actingForAgent: false,
-    mayUseOperation: true,
-  },
+  owner,
 );
 writeSync(1, staged.record.recordId);
 await ledger.apply(staged.record.recordId, {

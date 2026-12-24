@@ -70,8 +70,9 @@ policy-approved request inline through the authority recheck.
 
 ### Answer a request and apply it
 
-Pass `answer` a freshly resolved member and the expected revision, then supply
-an apply host. See Examples.
+Read the request with `review`, show all of it, then pass `answer` a freshly
+resolved member, the expected revision and the fingerprint `review` returned.
+Then supply an apply host. See Examples.
 
 ### Turn on auto-approve
 
@@ -108,13 +109,14 @@ consumer in `test/stranger/runtime.mjs` continues through a human answer and
 application. It observes one dispatch across sequential successful retries; it
 is not a real Agent transport proof.
 
-To integrate those steps, pass `answer` a freshly resolved human member and the
-record's expected revision. Supply `apply` with an `ApprovalApplyHost`:
-`recheck` reads the requester's current authority and fence, and `dispatch`
-calls your existing operation door. Approval does not grant missing authority.
-The result belongs to the call that asked: the host that staged the record waits
-for the answer inside its own tool call, applies it there and returns the output
-as that call's result. Nothing is sent as a message.
+To integrate those steps, pass `answer` a freshly resolved human member, the
+record's expected revision and the `fingerprint` of what that person was shown.
+Supply `apply` with an `ApprovalApplyHost`: `recheck` reads the requester's
+current authority and fence, and `dispatch` calls your existing operation door.
+Approval does not grant missing authority. The result belongs to the call that
+asked: the host that staged the record waits for the answer inside its own tool
+call, applies it there and returns the output as that call's result. Nothing is
+sent as a message.
 
 ## Contract model
 
@@ -133,10 +135,13 @@ and stores applied/denied/outcome_unknown. Auto-approve applies inline through
 the same record. No MuleTool.resume, Watchdog park/wake, stored tool suspension,
 or unsafe execute replay belongs to this model.
 
-The member-bound capability exposes approvals.list/get/answer/setAutoApprove.
-Actors and live grants come from the host, never from request bodies. Reads are
-bounded and project current answer/policy rights. Answering never grants the
-requester authority over an operation.
+The member-bound capability exposes approvals.list/get/answer/setAutoApprove. An
+approval must carry the fingerprint of the view it answers: a digest of the
+stored record, its exact input and any host text shown beside it
+(`shownBeside`). A missing or old fingerprint is refused as `stale-revision`; a
+denial needs none. Actors and live grants come from the host, never from request
+bodies. Reads are bounded and project current answer/policy rights. Answering
+never grants the requester authority over an operation.
 
 Auto-approve matches a module (or all modules) and access class write/external,
 optionally for one Agent. ON includes irreversible actions, still records the

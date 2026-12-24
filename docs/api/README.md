@@ -23,9 +23,9 @@ new ApprovalLedger(options): ApprovalLedger;
 
 ###### Parameters
 
-| Parameter | Type                                                                                                                                                                                             |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `options` | `Readonly`\<\{ `owner`: `WatchdogSqliteOwner`; `home`: [`ApprovalHome`](#approvalhome); `now`: () => `number`; `persistIntent?`: (`record`) => `undefined`; `audit?`: (`change`) => `void`; \}\> |
+| Parameter | Type                                                                                                                                                                                                                                                 |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `options` | `Readonly`\<\{ `owner`: `WatchdogSqliteOwner`; `home`: [`ApprovalHome`](#approvalhome); `now`: () => `number`; `persistIntent?`: (`record`) => `undefined`; `shownBeside?`: (`recordId`) => `string` \| `null`; `audit?`: (`change`) => `void`; \}\> |
 
 ###### Returns
 
@@ -358,10 +358,215 @@ action; created says whether this call staged the record.
 `requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`;
 `revision`: `number`; \}; `created`: `boolean`; \}\>\>
 
+##### fingerprint()
+
+```ts
+fingerprint(record): Promise<string>;
+```
+
+What an approval of exactly this record must carry, for a card the host posts.
+
+###### Parameters
+
+| Parameter                                   | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Description                                                                                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `record`                                    | \{ `recordId`: `string`; `requester`: \{ `principalId`: `string`; `agentId`: `string` \| `null`; `sessionId`: `string` \| `null`; `displayName`: `string`; \}; `module`: `string`; `operation`: `string`; `access`: `"write"` \| `"external"`; `description`: \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{ `origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`: `string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`; `summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \}; `evidence?`: readonly `object`[]; `authorityFence`: `string`; `reversibility`: `"reversible"` \| `"irreversible-external"`; `state`: \| `"pending"` \| `"expired"` \| `"denied"` \| `"requested"` \| `"approved"` \| `"claimed"` \| `"applied"` \| `"withdrawn"` \| `"outcome_unknown"`; `by`: \| \{ `kind`: `"human"`; `memberId`: `string`; \} \| \{ `kind`: `"policy"`; \} \| `null`; `reason`: \| `"pending"` \| `"expired"` \| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \| `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \| `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \| `"identity-conflict"` \| `null`; `withdrawalCause?`: `"restarted"` \| `"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; `denialNote?`: `string`; `requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`; `revision`: `number`; \} | -                                                                                                                                                                                                          |
+| `record.recordId`                           | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.requester`                          | \{ `principalId`: `string`; `agentId`: `string` \| `null`; `sessionId`: `string` \| `null`; `displayName`: `string`; \}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | -                                                                                                                                                                                                          |
+| `record.requester.principalId`              | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.requester.agentId`                  | `string` \| `null`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | -                                                                                                                                                                                                          |
+| `record.requester.sessionId`                | `string` \| `null`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | -                                                                                                                                                                                                          |
+| `record.requester.displayName`              | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.module`                             | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.operation`                          | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.access`                             | `"write"` \| `"external"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | -                                                                                                                                                                                                          |
+| `record.description`                        | \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{ `origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`: `string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`; `summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.source?`                | \| \{ `kind`: `"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[]; \}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Optional because not every approval home has Session/channel context.                                                                                                                                      |
+| `record.description.title`                  | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.subject?`               | \{ `origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`: `string`; \}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Host- or catalog-authored display copy, not identity or authorization.                                                                                                                                     |
+| `record.description.subject.origin`         | `"host"` \| `"app"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Who wrote the copy: an "app" (a name and label an App's own manifest chose) or the "host" (Fungi built it, and it may name a private Site or repository). A public card prints the subject only for "app". |
+| `record.description.subject.displayName`    | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.subject.operationLabel` | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.fields?`                | readonly `object`[]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | -                                                                                                                                                                                                          |
+| `record.description.omittedFields?`         | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.summary?`               | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.inputBytes`             | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.description.inputSha256`            | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.evidence?`                          | readonly `object`[]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | -                                                                                                                                                                                                          |
+| `record.authorityFence`                     | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.reversibility`                      | `"reversible"` \| `"irreversible-external"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | -                                                                                                                                                                                                          |
+| `record.state`                              | \| `"pending"` \| `"expired"` \| `"denied"` \| `"requested"` \| `"approved"` \| `"claimed"` \| `"applied"` \| `"withdrawn"` \| `"outcome_unknown"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | -                                                                                                                                                                                                          |
+| `record.by`                                 | \| \{ `kind`: `"human"`; `memberId`: `string`; \} \| \{ `kind`: `"policy"`; \} \| `null`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.reason`                             | \| `"pending"` \| `"expired"` \| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \| `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \| `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \| `"identity-conflict"` \| `null`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | -                                                                                                                                                                                                          |
+| `record.withdrawalCause?`                   | `"restarted"` \| `"call-ended"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | A waiting call ended without an effect; never a person's denial or a timeout.                                                                                                                              |
+| `record.refusalDetail?`                     | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.refusalCode?`                       | `"too_large"` \| `"channel_approval_limit"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | -                                                                                                                                                                                                          |
+| `record.denialNote?`                        | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.requestedAt`                        | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.expiresAt`                          | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.updatedAt`                          | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+| `record.revision`                           | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                                                                                                                                                                                                          |
+
+###### Returns
+
+`Promise`\<`string`\>
+
+##### review()
+
+```ts
+review(recordId, actor): Promise<
+  | Readonly<{
+  kind: "refused";
+  reason:   | "pending"
+     | "expired"
+     | "not-found"
+     | "not-eligible"
+     | "already-answered"
+     | "stale-revision"
+     | "declined"
+     | "fenced"
+     | "not-granted"
+     | "read-only"
+     | "not-executed"
+     | "in-flight"
+     | "outcome-unknown"
+     | "identity-conflict";
+  denialNote?: string;
+  refusalDetail?: string;
+  refusalCode?: "too_large" | "channel_approval_limit";
+}>
+  | Readonly<{
+  kind: "review";
+  record: {
+     recordId: string;
+     requester: {
+        principalId: string;
+        agentId: string | null;
+        sessionId: string | null;
+        displayName: string;
+     };
+     module: string;
+     operation: string;
+     access: "write" | "external";
+     description: {
+        source?:   | {
+           kind: "session";
+         }
+           | {
+           kind: "channel";
+           provider: string;
+           via?: readonly string[];
+         }
+           | {
+           kind: "unknown";
+           via?: readonly string[];
+         };
+        title: string;
+        subject?: {
+           origin: "host" | "app";
+           displayName: string;
+           operationLabel: string;
+        };
+        fields?: readonly object[];
+        omittedFields?: number;
+        summary?: string;
+        inputBytes: number;
+        inputSha256: string;
+     };
+     evidence?: readonly object[];
+     authorityFence: string;
+     reversibility: "reversible" | "irreversible-external";
+     state:   | "pending"
+        | "expired"
+        | "denied"
+        | "requested"
+        | "approved"
+        | "claimed"
+        | "applied"
+        | "withdrawn"
+        | "outcome_unknown";
+     by:   | {
+        kind: "human";
+        memberId: string;
+      }
+        | {
+        kind: "policy";
+      }
+        | null;
+     reason:   | "pending"
+        | "expired"
+        | "not-found"
+        | "not-eligible"
+        | "already-answered"
+        | "stale-revision"
+        | "declined"
+        | "fenced"
+        | "not-granted"
+        | "read-only"
+        | "not-executed"
+        | "in-flight"
+        | "outcome-unknown"
+        | "identity-conflict"
+        | null;
+     withdrawalCause?: "restarted" | "call-ended";
+     refusalDetail?: string;
+     refusalCode?: "too_large" | "channel_approval_limit";
+     denialNote?: string;
+     requestedAt: number;
+     expiresAt: number;
+     updatedAt: number;
+     revision: number;
+  };
+  inputJson: string;
+  fingerprint: string;
+}>>;
+```
+
+Read one waiting request in full, for a surface without a member capability.
+
+###### Parameters
+
+| Parameter  | Type                                              |
+| ---------- | ------------------------------------------------- |
+| `recordId` | `string`                                          |
+| `actor`    | [`ApprovalAnswerer`](#approvalanswerer) \| `null` |
+
+###### Returns
+
+`Promise`\< \| `Readonly`\<\{ `kind`: `"refused"`; `reason`: \| `"pending"` \|
+`"expired"` \| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
+`"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
+`"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
+`"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
+`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; \}\> \|
+`Readonly`\<\{ `kind`: `"review"`; `record`: \{ `recordId`: `string`;
+`requester`: \{ `principalId`: `string`; `agentId`: `string` \| `null`;
+`sessionId`: `string` \| `null`; `displayName`: `string`; \}; `module`:
+`string`; `operation`: `string`; `access`: `"write"` \| `"external"`;
+`description`: \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`:
+`"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`:
+`"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{
+`origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`:
+`string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`;
+`summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \};
+`evidence?`: readonly `object`[]; `authorityFence`: `string`; `reversibility`:
+`"reversible"` \| `"irreversible-external"`; `state`: \| `"pending"` \|
+`"expired"` \| `"denied"` \| `"requested"` \| `"approved"` \| `"claimed"` \|
+`"applied"` \| `"withdrawn"` \| `"outcome_unknown"`; `by`: \| \{ `kind`:
+`"human"`; `memberId`: `string`; \} \| \{ `kind`: `"policy"`; \} \| `null`;
+`reason`: \| `"pending"` \| `"expired"` \| `"not-found"` \| `"not-eligible"` \|
+`"already-answered"` \| `"stale-revision"` \| `"declined"` \| `"fenced"` \|
+`"not-granted"` \| `"read-only"` \| `"not-executed"` \| `"in-flight"` \|
+`"outcome-unknown"` \| `"identity-conflict"` \| `null`; `withdrawalCause?`:
+`"restarted"` \| `"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`:
+`"too_large"` \| `"channel_approval_limit"`; `denialNote?`: `string`;
+`requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`;
+`revision`: `number`; \}; `inputJson`: `string`; `fingerprint`: `string`; \}\>\>
+
 ##### answer()
 
 ```ts
-answer(input, actor):
+answer(input, actor): Promise<
   | Readonly<{
   kind: "refused";
   reason:   | "pending"
@@ -464,27 +669,28 @@ answer(input, actor):
      updatedAt: number;
      revision: number;
   };
-}>;
+}>>;
 ```
 
 Answering is revision-pinned and never changes the requester's underlying
-grants.
+grants. An approval must also carry the fingerprint of what was shown.
 
 ###### Parameters
 
-| Parameter                | Type                                                                                                                    |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `input`                  | \{ `recordId`: `string`; `decision`: `"approve"` \| `"deny"`; `expectedRevision`: `number`; `denialNote?`: `string`; \} |
-| `input.recordId`         | `string`                                                                                                                |
-| `input.decision`         | `"approve"` \| `"deny"`                                                                                                 |
-| `input.expectedRevision` | `number`                                                                                                                |
-| `input.denialNote?`      | `string`                                                                                                                |
-| `actor`                  | [`ApprovalAnswerer`](#approvalanswerer) \| `null`                                                                       |
+| Parameter                | Type                                                                                                                                                        | Description                                                                                                                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `input`                  | \{ `recordId`: `string`; `decision`: `"approve"` \| `"deny"`; `expectedRevision`: `number`; `fingerprint?`: `string` \| `null`; `denialNote?`: `string`; \} | -                                                                                                                                                                                                                         |
+| `input.recordId`         | `string`                                                                                                                                                    | -                                                                                                                                                                                                                         |
+| `input.decision`         | `"approve"` \| `"deny"`                                                                                                                                     | -                                                                                                                                                                                                                         |
+| `input.expectedRevision` | `number`                                                                                                                                                    | -                                                                                                                                                                                                                         |
+| `input.fingerprint?`     | `string` \| `null`                                                                                                                                          | The fingerprint of the view the person saw. The ledger refuses an approval without the current one as out of date. A page from before this field sends none; `approvalsForPage` answers for it by the revision it showed. |
+| `input.denialNote?`      | `string`                                                                                                                                                    | -                                                                                                                                                                                                                         |
+| `actor`                  | [`ApprovalAnswerer`](#approvalanswerer) \| `null`                                                                                                           | -                                                                                                                                                                                                                         |
 
 ###### Returns
 
-\| `Readonly`\<\{ `kind`: `"refused"`; `reason`: \| `"pending"` \| `"expired"`
-\| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
+`Promise`\< \| `Readonly`\<\{ `kind`: `"refused"`; `reason`: \| `"pending"` \|
+`"expired"` \| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
 `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
 `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
 `"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
@@ -511,7 +717,7 @@ grants.
 `"restarted"` \| `"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`:
 `"too_large"` \| `"channel_approval_limit"`; `denialNote?`: `string`;
 `requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`;
-`revision`: `number`; \}; \}\>
+`revision`: `number`; \}; \}\>\>
 
 ##### setAutoApprove()
 
@@ -1802,6 +2008,7 @@ type Approvals = Readonly<{
         updatedAt: number;
         revision: number;
      };
+     fingerprint?: string | null;
      inputJson: string | null;
      canAnswer: boolean;
      canSetAutoApprove: boolean;
@@ -2069,6 +2276,21 @@ here.
 
 ---
 
+### ApprovalReviewCopy
+
+```ts
+type ApprovalReviewCopy = Readonly<{
+  kind: "review";
+  record: ApprovalRecord;
+  inputJson: string;
+  fingerprint: string;
+}>;
+```
+
+One waiting request, whole, as an eligible person may read it before deciding.
+
+---
+
 ### ApprovalApplyResult
 
 ```ts
@@ -2082,6 +2304,19 @@ type ApprovalApplyResult =
 ```
 
 The result of applying one approved record.
+
+---
+
+### ApprovalInputField
+
+```ts
+type ApprovalInputField = Readonly<{
+  label: string;
+  value: string;
+}>;
+```
+
+One top-level field of an input, as a person reads it.
 
 ## Variables
 
@@ -2449,6 +2684,16 @@ continuations stay host-private.
 
 ---
 
+### ApprovalFingerprintSchema
+
+```ts
+const ApprovalFingerprintSchema: String;
+```
+
+Digest of everything a card shows for one request; never authority by itself.
+
+---
+
 ### ApprovalViewSchema
 
 ```ts
@@ -2515,6 +2760,7 @@ const ApprovalViewSchema: Struct<{
      updatedAt: Int;
      revision: Int;
   }>;
+  fingerprint: optionalKey<NullOr<String>>;
   inputJson: NullOr<String>;
   canAnswer: Boolean;
   canSetAutoApprove: Boolean;
@@ -2529,6 +2775,7 @@ Rights are recomputed for the holder on each read, not persisted on the record.
 
 ```ts
 const ApprovalListInputSchema: Struct<{
+  readsFingerprint: optionalKey<Literal<true>>;
   state: optionalKey<
     Literals<
       readonly [
@@ -2558,6 +2805,7 @@ Bounded reads with an opaque storage cursor.
 ```ts
 const ApprovalGetInputSchema: Struct<{
   recordId: String;
+  readsFingerprint: optionalKey<Literal<true>>;
 }>;
 ```
 
@@ -2572,6 +2820,7 @@ const ApprovalAnswerInputSchema: Struct<{
   recordId: String;
   decision: Literals<readonly ["approve", "deny"]>;
   expectedRevision: Int;
+  fingerprint: optionalKey<NullOr<String>>;
   denialNote: optionalKey<String>;
 }>;
 ```
@@ -2604,6 +2853,7 @@ Explicit policy mutation. A false rule narrows a broader true rule.
 ```ts
 const FullAccessGetInputSchema: Struct<{
   agentId: String;
+  readsRuleDetails: optionalKey<Literal<true>>;
 }>;
 ```
 
@@ -2620,9 +2870,11 @@ const FullAccessStateSchema: Struct<{
   exceptions: $Array<
     Struct<{
       module: String;
+      name: optionalKey<String>;
       access: Literals<readonly ["write", "external"]>;
       enabled: Boolean;
       scope: Literals<readonly ["agent", "home"]>;
+      canAskFirst: optionalKey<Boolean>;
     }>
   >;
   canSet: Boolean;
@@ -2639,6 +2891,7 @@ asking.
 ```ts
 const FullAccessSetInputSchema: Struct<{
   agentId: String;
+  readsRuleDetails: optionalKey<Literal<true>>;
   enabled: Boolean;
 }>;
 ```
@@ -2804,6 +3057,51 @@ elapsed.
 
 ---
 
+### approvalsForPage()
+
+```ts
+function approvalsForPage(home): Approvals;
+```
+
+The same approvals in the shape the asking page reads. A page refuses a card or
+a setting with a field it does not know, and a page can be older than its host:
+Apps update minutes later, a Team's own copy of an App when its owner says so. A
+newer page says what it reads in each request. Only for a home whose card shows
+nothing beside the stored request: a terminal's does.
+
+#### Parameters
+
+| Parameter | Type                      |
+| --------- | ------------------------- |
+| `home`    | [`Approvals`](#approvals) |
+
+#### Returns
+
+[`Approvals`](#approvals)
+
+---
+
+### approvalOperationName()
+
+```ts
+function approvalOperationName(operation): string;
+```
+
+An operation id as words a person reads: `notes.deletePage` is
+`Notes delete page`. For an operation whose owner gave it no name.
+
+#### Parameters
+
+| Parameter   | Type     |
+| ----------- | -------- |
+| `operation` | `string` |
+
+#### Returns
+
+`string`
+
+---
+
 ### approvalDisplayText()
 
 ```ts
@@ -2862,3 +3160,49 @@ input.
 #### Returns
 
 `string`
+
+---
+
+### approvalTooLong()
+
+```ts
+function approvalTooLong(inputBytes): string;
+```
+
+What a card says when it can draw only the beginning of a request.
+
+#### Parameters
+
+| Parameter    | Type     |
+| ------------ | -------- |
+| `inputBytes` | `number` |
+
+#### Returns
+
+`string`
+
+---
+
+### approvalInputFields()
+
+```ts
+function approvalInputFields(inputJson): readonly Readonly<{
+  label: string;
+  value: string;
+}>[];
+```
+
+Every top-level field of the exact input under its own label. Text keeps its
+spaces and lines, everything else is JSON, and a hidden character is spelled
+out. Two keys that would read the same keep their exact names. Nothing is
+shortened.
+
+#### Parameters
+
+| Parameter   | Type     |
+| ----------- | -------- |
+| `inputJson` | `string` |
+
+#### Returns
+
+readonly `Readonly`\<\{ `label`: `string`; `value`: `string`; \}\>[]

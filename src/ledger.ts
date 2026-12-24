@@ -181,6 +181,15 @@ export type ApprovalSubmitHost = ApprovalApplyHost &
     /** Synchronously register a new record after its inserts, in the same transaction; never called for replay or joins. */
     onCreated?: (record: ApprovalRecord) => undefined;
   }>;
+/** One waiting request, whole, as an eligible person may read it before deciding. */
+export type ApprovalReviewCopy = Readonly<{
+  kind: "review";
+  record: ApprovalRecord;
+  /** The exact bytes the approval would run. */
+  inputJson: string;
+  /** What an approval of this copy must carry. */
+  fingerprint: string;
+}>;
 /** The result of applying one approved record. */
 export type ApprovalApplyResult =
   | Readonly<{
@@ -215,6 +224,8 @@ const decodePayload = Schema.decodeUnknownSync(
   }),
 );
 
+const encodeText = (text: string) => new TextEncoder().encode(text);
+
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)]
@@ -232,6 +243,13 @@ export class ApprovalLedger {
       now: () => number;
       /** Host-private dispatch target, committed in the same SQLite transaction as the record. */
       persistIntent?: (record: ApprovalRecord) => undefined;
+      /**
+       * Host-owned text a card shows beside the record, such as a terminal
+       * command's review. It joins the fingerprint, so replacing it ends every
+       * card that showed the old text. Never set it on a home that serves
+       * `approvalsForPage`: a revision does not cover this text.
+       */
+      shownBeside?: (recordId: string) => string | null;
       /** Told after every Full access change: who, which Agent, on or off, and the per-App rules dropped. */
       audit?: (change: FullAccessChange) => void;
     }>,
@@ -245,13 +263,15 @@ export class ApprovalLedger {
     );
     // Migrate stored JSON through the ledger's native SQLite initialization path.
     // Current reads remain strict: the superseded key is removed, never dual-read.
+    // Each update matches a row once and raises its revision: a page that still
+    // shows the earlier request must read it again before it can approve.
     options.owner.sql.exec(
-      "UPDATE approval_records SET record_json = json_remove(json_set(record_json, '$.description.subject', json_extract(record_json, '$.description.app')), '$.description.app') WHERE json_type(record_json, '$.description.app') IS NOT NULL AND json_type(record_json, '$.description.subject') IS NULL",
+      "UPDATE approval_records SET record_json = json_remove(json_set(record_json, '$.description.subject', json_extract(record_json, '$.description.app'), '$.revision', json_extract(record_json, '$.revision') + 1), '$.description.app') WHERE json_type(record_json, '$.description.app') IS NOT NULL AND json_type(record_json, '$.description.subject') IS NULL",
     );
     // Subjects written before `origin` existed: Hub's own publications and
     // builds are host copy, every other module's subject came from an App.
     options.owner.sql.exec(
-      "UPDATE approval_records SET record_json = json_set(record_json, '$.description.subject.origin', CASE json_extract(record_json, '$.module') WHEN 'git.team.apps' THEN 'host' WHEN 'apps.build' THEN 'host' ELSE 'app' END) WHERE json_type(record_json, '$.description.subject') = 'object' AND json_type(record_json, '$.description.subject.origin') IS NULL",
+      "UPDATE approval_records SET record_json = json_set(record_json, '$.description.subject.origin', CASE json_extract(record_json, '$.module') WHEN 'git.team.apps' THEN 'host' WHEN 'apps.build' THEN 'host' ELSE 'app' END, '$.revision', json_extract(record_json, '$.revision') + 1) WHERE json_type(record_json, '$.description.subject') = 'object' AND json_type(record_json, '$.description.subject.origin') IS NULL",
     );
     options.owner.sql.exec(
       "CREATE INDEX IF NOT EXISTS approval_records_by_state ON approval_records (home_key, json_extract(record_json, '$.state'), record_id)",
@@ -304,6 +324,26 @@ export class ApprovalLedger {
         return host.setter === undefined ? null : host.setter(rule);
       return host.actor(null);
     };
+    // Whoever may give an App's Always allow may also take it back.
+    const withRights = async (
+      state: FullAccessState,
+    ): Promise<FullAccessState> => ({
+      ...state,
+      exceptions: await Promise.all(
+        state.exceptions.map(async (exception) => {
+          if (!exception.enabled || exception.scope !== "agent")
+            return exception;
+          const rule: AutoApproveInput = {
+            scope: { agentId: state.agentId },
+            family: { module: exception.module, access: exception.access },
+            enabled: false,
+          };
+          return this.canManagePolicy(rule, await ruleSetter(rule))
+            ? { ...exception, canAskFirst: true }
+            : exception;
+        }),
+      ),
+    });
     // Rights are recomputed for the holder: the narrow rule this record offers.
     const view = async (
       record: ApprovalRecord,
@@ -321,10 +361,12 @@ export class ApprovalLedger {
         delete description.fields;
         delete description.omittedFields;
       }
+      const canAnswer = record.state === "pending" && mayReview;
       return {
         record: mayReview ? record : { ...record, description },
+        fingerprint: canAnswer ? await this.fingerprint(record) : null,
         inputJson: mayReview ? this.payload(record.recordId).input_json : null,
-        canAnswer: record.state === "pending" && mayReview,
+        canAnswer,
         canSetAutoApprove: this.canManagePolicy(rule, await ruleSetter(rule)),
       };
     };
@@ -373,7 +415,7 @@ export class ApprovalLedger {
         const input = Schema.decodeUnknownSync(ApprovalAnswerInputSchema, {
           onExcessProperty: "error",
         })(raw);
-        const result = this.answer(
+        const result = await this.answer(
           input,
           await host.actor(this.get(input.recordId)),
         );
@@ -397,7 +439,7 @@ export class ApprovalLedger {
         })(raw);
         requireMember(await host.actor(null));
         const setter = await ruleSetter(fullAccessRules(agentId, true)[0]);
-        return this.fullAccessState(agentId, setter);
+        return withRights(this.fullAccessState(agentId, setter));
       },
       setFullAccess: async (raw) => {
         const { agentId, enabled } = Schema.decodeUnknownSync(
@@ -405,7 +447,10 @@ export class ApprovalLedger {
           { onExcessProperty: "error" },
         )(raw);
         const setter = await ruleSetter(fullAccessRules(agentId, enabled)[0]);
-        return this.setFullAccess(agentId, enabled, setter);
+        const result = this.setFullAccess(agentId, enabled, setter);
+        return result.kind === "refused"
+          ? result
+          : { ...result, state: await withRights(result.state) };
       },
     };
   }
@@ -707,15 +752,60 @@ export class ApprovalLedger {
       : decodeRecord(decodeRow(previous).record_json);
   }
 
-  /** Answering is revision-pinned and never changes the requester's underlying grants. */
-  answer(
+  /** Everything a card shows for one record, in the one form the fingerprint covers. */
+  private shown(record: ApprovalRecord): string {
+    return JSON.stringify([
+      this.homeKey,
+      encodeRecord(record),
+      this.payload(record.recordId).input_json,
+      this.options.shownBeside?.(record.recordId) ?? null,
+    ]);
+  }
+
+  /** What an approval of exactly this record must carry, for a card the host posts. */
+  fingerprint(record: ApprovalRecord): Promise<string> {
+    return sha256(encodeText(this.shown(record)));
+  }
+
+  /** Read one waiting request in full, for a surface without a member capability. */
+  async review(
+    recordId: string,
+    actor: ApprovalAnswerer | null,
+  ): Promise<ApprovalReviewCopy | ApprovalRefusal> {
+    if (!this.eligible(actor))
+      return { kind: "refused", reason: "not-eligible" };
+    const record = this.get(recordId);
+    if (record === null) return { kind: "refused", reason: "not-found" };
+    if (record.state === "expired")
+      return { kind: "refused", reason: "expired" };
+    if (record.state !== "pending")
+      return { kind: "refused", reason: "already-answered" };
+    return {
+      kind: "review",
+      record,
+      inputJson: this.payload(recordId).input_json,
+      fingerprint: await this.fingerprint(record),
+    };
+  }
+
+  /**
+   * Answering is revision-pinned and never changes the requester's underlying
+   * grants. An approval must also carry the fingerprint of what was shown.
+   */
+  async answer(
     input: ApprovalAnswerInput,
     actor: ApprovalAnswerer | null,
-  ): Readonly<{ kind: "answered"; record: ApprovalRecord }> | ApprovalRefusal {
+  ): Promise<
+    Readonly<{ kind: "answered"; record: ApprovalRecord }> | ApprovalRefusal
+  > {
     if (!this.eligible(actor))
       return { kind: "refused", reason: "not-eligible" };
     if (input.decision !== "deny" && input.denialNote !== undefined)
       return { kind: "refused", reason: "not-eligible" };
+    const read = this.get(input.recordId);
+    const shown = read === null ? null : this.shown(read);
+    const matches =
+      shown !== null && input.fingerprint === (await sha256(encodeText(shown)));
     return this.options.owner.transactionSync(() => {
       const record = this.get(input.recordId);
       if (record === null) return { kind: "refused", reason: "not-found" };
@@ -724,6 +814,12 @@ export class ApprovalLedger {
       if (record.state !== "pending")
         return { kind: "refused", reason: "already-answered" };
       if (record.revision !== input.expectedRevision)
+        return { kind: "refused", reason: "stale-revision" };
+      // The digest was awaited: what it covered must still be what is stored.
+      if (
+        input.decision === "approve" &&
+        (!matches || this.shown(record) !== shown)
+      )
         return { kind: "refused", reason: "stale-revision" };
       const answered: ApprovalRecord = {
         ...record,
@@ -798,7 +894,7 @@ export class ApprovalLedger {
   private exceptions(agentId: string): FullAccessState["exceptions"] {
     return this.options.owner.sql
       .exec(
-        "SELECT agent_id, module_id, access_class, enabled FROM approval_rules WHERE home_key = ? AND (agent_id = ? OR agent_id IS NULL) AND module_id IS NOT NULL ORDER BY module_id, access_class, agent_id IS NULL",
+        "SELECT agent_id, module_id, access_class, enabled, (SELECT json_extract(record_json, '$.description.subject.displayName') FROM approval_records WHERE approval_records.home_key = approval_rules.home_key AND json_extract(record_json, '$.module') = module_id ORDER BY json_extract(record_json, '$.updatedAt') DESC LIMIT 1) AS name FROM approval_rules WHERE home_key = ? AND (agent_id = ? OR agent_id IS NULL) AND module_id IS NOT NULL ORDER BY module_id, access_class, agent_id IS NULL",
         this.homeKey,
         agentId,
       )
@@ -810,14 +906,16 @@ export class ApprovalLedger {
             module_id: Schema.String,
             access_class: ApprovalAccessSchema,
             enabled: Schema.Literals([0, 1]),
+            name: Schema.NullOr(Schema.String),
           }),
         )(raw);
-        return {
+        const rule = {
           module: row.module_id,
           access: row.access_class,
           enabled: row.enabled === 1,
           scope: row.agent_id === null ? ("home" as const) : ("agent" as const),
         };
+        return row.name === null ? rule : { ...rule, name: row.name };
       });
   }
 
@@ -1615,7 +1713,20 @@ export class ApprovalLedger {
     return decodePayload(raw);
   }
 
+  /** Every change raises the revision: an older page's answer names only that. */
   private save(record: ApprovalRecord): void {
+    const stored = this.options.owner.sql
+      .exec(
+        "SELECT record_json FROM approval_records WHERE home_key = ? AND record_id = ?",
+        this.homeKey,
+        record.recordId,
+      )
+      .toArray()[0];
+    if (
+      stored === undefined ||
+      record.revision <= decodeRecord(decodeRow(stored).record_json).revision
+    )
+      throw new Error("A stored approval may change only with a new revision");
     this.options.owner.sql.exec(
       "UPDATE approval_records SET record_json = ? WHERE home_key = ? AND record_id = ?",
       encodeRecord(record),

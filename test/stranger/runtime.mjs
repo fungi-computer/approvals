@@ -45,15 +45,25 @@ if (dispatched.length !== 0)
 if (JSON.stringify(pending).includes("hello"))
   throw new Error("A pending notice must not carry the proposed input");
 
-const answered = ledger.answer(
-  { recordId: pending.recordId, decision: "approve", expectedRevision: 1 },
+const member = {
+  kind: "human",
+  memberId: "member-1",
+  role: "owner",
+  actingForAgent: false,
+  mayUseOperation: true,
+};
+// The member reads the whole request, and approves exactly that.
+const shown = await ledger.review(pending.recordId, member);
+if (shown.kind !== "review")
+  throw new Error("A member who may answer reads the request in full");
+const answered = await ledger.answer(
   {
-    kind: "human",
-    memberId: "member-1",
-    role: "owner",
-    actingForAgent: false,
-    mayUseOperation: true,
+    recordId: pending.recordId,
+    decision: "approve",
+    expectedRevision: shown.record.revision,
+    fingerprint: shown.fingerprint,
   },
+  member,
 );
 if (answered.kind !== "answered")
   throw new Error("A human member's answer must be recorded");

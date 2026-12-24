@@ -11,6 +11,7 @@ import {
   type ApprovalRuleSetter,
   type AutoApproveInput,
 } from "../src/index.js";
+import { answerShown } from "./answer-shown.js";
 
 function teamLedger(now = () => 10) {
   const database = new DatabaseSync(":memory:");
@@ -166,7 +167,8 @@ it("a retried submit after a human approval never applies or returns output", as
     mayUseOperation: true,
   };
   expect(
-    ledger.answer(
+    await answerShown(
+      ledger,
       { recordId: pending.recordId, decision: "approve", expectedRevision: 1 },
       member,
     ),
@@ -294,7 +296,8 @@ it("asking again for the same open App write joins its record instead of stackin
 it("once the open request is answered and applied, the same write asks again", async () => {
   const { ledger } = teamLedger();
   const first = await stage(ledger);
-  ledger.answer(
+  await answerShown(
+    ledger,
     { recordId: first, decision: "deny", expectedRevision: 1 },
     ownerAnswerer,
   );
@@ -330,7 +333,8 @@ it("withdrawing a Session's requests ends only its own unanswered ones up to the
   expect(ledger.get(newer)?.state).toBe("pending");
   // Approving after the withdrawal is refused, and no follow-up is owed.
   expect(
-    ledger.answer(
+    await answerShown(
+      ledger,
       { recordId: old, decision: "approve", expectedRevision: 1 },
       ownerAnswerer,
     ),
@@ -346,7 +350,8 @@ it("withdrawing an Agent's requests preserves approval without inventing a denia
     idempotencyKey: "b",
     inputJson: '{"text":"two"}',
   });
-  ledger.answer(
+  await answerShown(
+    ledger,
     { recordId: approved, decision: "approve", expectedRevision: 1 },
     ownerAnswerer,
   );
@@ -387,7 +392,8 @@ it("a follow-up is owed once, only after the record ends, and retries until it i
   // Nothing is due while the request still waits.
   expect(ledger.dueDeliveries(10)).toEqual([]);
   expect(ledger.nextDeliveryAt()).toBeNull();
-  ledger.answer(
+  await answerShown(
+    ledger,
     { recordId: id, decision: "deny", expectedRevision: 1 },
     ownerAnswerer,
   );
@@ -434,7 +440,8 @@ it("cancelling one command withdraws only its own cards, not another command's i
   expect(ledger.get(first)?.state).toBe("expired");
   expect(ledger.get(second)?.state).toBe("pending");
   // Its follow-up is cancelled; the other command's is still owed.
-  ledger.answer(
+  await answerShown(
+    ledger,
     { recordId: second, decision: "deny", expectedRevision: 1 },
     ownerAnswerer,
   );
@@ -472,7 +479,8 @@ it("the App's own words for a lost write are kept with the delivery row", async 
   const id = await stage(ledger);
   ledger.expectDelivery(id, null);
   ledger.recordDeliveryCause(id, "socket closed");
-  ledger.answer(
+  await answerShown(
+    ledger,
     { recordId: id, decision: "deny", expectedRevision: 1 },
     ownerAnswerer,
   );

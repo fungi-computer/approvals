@@ -197,16 +197,31 @@ export const ApprovalRecordSchema = Schema.Struct({
   updatedAt: Timestamp,
   revision: Revision,
 });
+/** Digest of everything a card shows for one request; never authority by itself. */
+export const ApprovalFingerprintSchema = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{64}$/),
+);
 /** Rights are recomputed for the holder on each read, not persisted on the record. */
 export const ApprovalViewSchema = Schema.Struct({
   record: ApprovalRecordSchema,
+  /**
+   * What an approval of exactly this view must carry; null when the holder
+   * cannot answer, absent when the reader did not say it reads fingerprints.
+   */
+  fingerprint: Schema.optionalKey(Schema.NullOr(ApprovalFingerprintSchema)),
   /** Exact hash-bound input bytes for a member with operation authority; otherwise withheld. */
   inputJson: Schema.NullOr(Schema.String),
   canAnswer: Schema.Boolean,
   canSetAutoApprove: Schema.Boolean,
 });
+/**
+ * Whether the reader answers with the fingerprint of what it showed. A page
+ * from before fingerprints does not say so, and refuses a view that has one.
+ */
+const ReadsFingerprintSchema = Schema.optionalKey(Schema.Literal(true));
 /** Bounded reads with an opaque storage cursor. */
 export const ApprovalListInputSchema = Schema.Struct({
+  readsFingerprint: ReadsFingerprintSchema,
   state: Schema.optionalKey(ApprovalStateSchema),
   cursor: Schema.optionalKey(Identity),
   limit: Schema.optionalKey(
@@ -217,12 +232,21 @@ export const ApprovalListInputSchema = Schema.Struct({
   ),
 });
 /** Locate one public view without carrying actor identity in request data. */
-export const ApprovalGetInputSchema = Schema.Struct({ recordId: Identity });
+export const ApprovalGetInputSchema = Schema.Struct({
+  recordId: Identity,
+  readsFingerprint: ReadsFingerprintSchema,
+});
 /** An answer is a decision, never a confirm-labelled write itself. */
 export const ApprovalAnswerInputSchema = Schema.Struct({
   recordId: Identity,
   decision: Schema.Literals(["approve", "deny"]),
   expectedRevision: Revision,
+  /**
+   * The fingerprint of the view the person saw. The ledger refuses an approval
+   * without the current one as out of date. A page from before this field sends
+   * none; `approvalsForPage` answers for it by the revision it showed.
+   */
+  fingerprint: Schema.optionalKey(Schema.NullOr(ApprovalFingerprintSchema)),
   denialNote: Schema.optionalKey(ApprovalDenialNoteSchema),
 });
 /** Explicit policy mutation. A false rule narrows a broader true rule. */
@@ -232,8 +256,16 @@ export const AutoApproveInputSchema = Schema.Struct({
   enabled: Schema.Boolean,
 });
 
+/**
+ * Whether the reader knows the App's name and the right to take a rule back in
+ * a Full access exception. An older page refuses a state that has them.
+ */
+const ReadsRuleDetailsSchema = Schema.optionalKey(Schema.Literal(true));
 /** Which Agent's Full access to read. */
-export const FullAccessGetInputSchema = Schema.Struct({ agentId: Identity });
+export const FullAccessGetInputSchema = Schema.Struct({
+  agentId: Identity,
+  readsRuleDetails: ReadsRuleDetailsSchema,
+});
 /** One Agent's Full access: approve its App writes and outside actions without asking. */
 export const FullAccessStateSchema = Schema.Struct({
   agentId: Identity,
@@ -243,10 +275,14 @@ export const FullAccessStateSchema = Schema.Struct({
   exceptions: Schema.Array(
     Schema.Struct({
       module: Identity,
+      /** The App's name as its last request showed it. */
+      name: Schema.optionalKey(Schema.String),
       access: ApprovalAccessSchema,
       enabled: Schema.Boolean,
       /** This Agent's own rule, or one for every Agent in the home. */
       scope: Schema.Literals(["agent", "home"]),
+      /** The current holder may take this rule back; absent when they may not. */
+      canAskFirst: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   /** The current holder may change it; a disabled switch is not an authorization check. */
@@ -255,6 +291,7 @@ export const FullAccessStateSchema = Schema.Struct({
 /** An explicit member choice for one Agent. An Agent can never send it. */
 export const FullAccessSetInputSchema = Schema.Struct({
   agentId: Identity,
+  readsRuleDetails: ReadsRuleDetailsSchema,
   enabled: Schema.Boolean,
 });
 
@@ -289,7 +326,7 @@ export type Approvals = Readonly<{
     Readonly<{ items: readonly ApprovalView[]; nextCursor: string | null }>
   >;
   /** Read a member-scoped record view, or null when inaccessible. */
-  get(input: Readonly<{ recordId: string }>): Promise<ApprovalView | null>;
+  get(input: typeof ApprovalGetInputSchema.Type): Promise<ApprovalView | null>;
   /** Record one current-member decision against the supplied record revision. */
   answer(
     input: ApprovalAnswerInput,

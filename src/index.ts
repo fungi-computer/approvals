@@ -1,4 +1,5 @@
 export * from "./contract.js";
+export { approvalsForPage } from "./page.js";
 export {
   denialFeedbackOpening,
   approvalWithdrawalText,
@@ -16,6 +17,7 @@ export {
   type ApprovalAdmissionRefusal,
   type ApprovalHostRefusal,
   type ApprovalRuleSetter,
+  type ApprovalReviewCopy,
   type ApprovalApplyHost,
   type ApprovalSubmitHost,
   type ApprovalDispatchCompletion,
@@ -24,6 +26,10 @@ export {
 
 export {
   approvalDisplayText,
+  approvalInputFields,
+  type ApprovalInputField,
+  approvalOperationName,
+  approvalTooLong,
   escapeApprovalQuote,
   visibleApprovalText,
 } from "./text.js";

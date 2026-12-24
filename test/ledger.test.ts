@@ -10,6 +10,11 @@ import { fromNodeSqlite } from "@fungi.computer/watchdog/node-sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   ApprovalLedger,
+  approvalDisplayText,
+  approvalOperationName,
+  approvalTooLong,
+  escapeApprovalQuote,
+  visibleApprovalText,
   denialFeedbackOpening,
   approvalWithdrawalText,
   ApprovalViewSchema,
@@ -27,6 +32,7 @@ import {
   type AutoApproveQuery,
   type FullAccessChange,
 } from "../src/index.js";
+import { answerShown } from "./answer-shown.js";
 
 const action: ApprovalRequest = {
   requester: {
@@ -213,7 +219,8 @@ it("an escape requires a person even with Local auto-approve ON; retries keep on
   if (first.kind !== "record") throw new Error("Expected staged escape");
   expect(ledger.get(first.record.recordId)?.state).toBe("expired");
   expect(
-    ledger.answer(
+    await answerShown(
+      ledger,
       {
         recordId: first.record.recordId,
         decision: "approve",
@@ -349,7 +356,8 @@ it("the first human answer wins across surfaces; replay never changes it", async
     expectedRevision: staged.record.revision,
   };
   expect(
-    first.answer(
+    await answerShown(
+      first,
       { ...answer, decision: "approve" },
       { ...actor, kind: "human", role: "owner" },
     ),
@@ -366,7 +374,8 @@ it("the first human answer wins across surfaces; replay never changes it", async
     home: { kind: "team", id: "team:one" },
   });
   expect(
-    other.answer(
+    await answerShown(
+      other,
       { ...answer, decision: "deny" },
       { ...actor, kind: "human", role: "owner", memberId: "member:two" },
     ),
@@ -392,7 +401,8 @@ it("a person's denial note survives owner reopening and reaches the canonical re
   if (staged.kind !== "record") throw new Error(staged.reason);
   const note = "use npm, not pnpm";
   expect(
-    ledger.answer(
+    await answerShown(
+      ledger,
       {
         recordId: staged.record.recordId,
         decision: "deny",
@@ -418,7 +428,8 @@ it("a person's denial note survives owner reopening and reaches the canonical re
     denialNote: note,
   });
   expect(
-    reopened.answer(
+    await answerShown(
+      reopened,
       {
         recordId: staged.record.recordId,
         decision: "deny",
@@ -448,7 +459,8 @@ it("an empty plain denial has no human note in its durable result", async () => 
   });
   const staged = await ledger.request(action);
   if (staged.kind !== "record") throw new Error(staged.reason);
-  ledger.answer(
+  await answerShown(
+    ledger,
     {
       recordId: staged.record.recordId,
       decision: "deny",
@@ -508,7 +520,8 @@ it("refuses approve-with-note as a typed decision without changing the pending r
   const staged = await ledger.request(action);
   if (staged.kind !== "record") throw new Error(staged.reason);
   expect(
-    ledger.answer(
+    await answerShown(
+      ledger,
       {
         recordId: staged.record.recordId,
         expectedRevision: staged.record.revision,
@@ -548,7 +561,8 @@ it("a durable claim dispatches the approved operation at most once across surfac
   });
   const staged = await first.request(action);
   if (staged.kind !== "record") throw new Error(staged.reason);
-  first.answer(
+  await answerShown(
+    first,
     {
       recordId: staged.record.recordId,
       decision: "approve",
@@ -606,7 +620,8 @@ it("a lost dispatch outcome is recorded unknown and is never dispatched again", 
   });
   const staged = await ledger.request(action);
   if (staged.kind !== "record") throw new Error(staged.reason);
-  ledger.answer(
+  await answerShown(
+    ledger,
     {
       recordId: staged.record.recordId,
       decision: "approve",
@@ -897,7 +912,8 @@ it("staging snapshots the host's JSON facts before hashing yields, so reviewed a
     requester: { principalId: "agent:worker" },
     authorityFence: "grant-generation:1",
   });
-  ledger.answer(
+  await answerShown(
+    ledger,
     {
       recordId: staged.record.recordId,
       decision: "approve",
@@ -1052,8 +1068,12 @@ it("a member-bound capability reads the stored view, updates policy and answers 
         actor.kind === "human" ? { ...actor, mayManageAgent: true } : actor,
       ),
   });
-  expect(await control.get({ recordId: staged.record.recordId })).toEqual({
+  const shown = await control.get({ recordId: staged.record.recordId });
+  const fingerprint = shown?.fingerprint ?? null;
+  expect(fingerprint).toMatch(/^[a-f0-9]{64}$/u);
+  expect(shown).toEqual({
     record: staged.record,
+    fingerprint,
     inputJson: action.inputJson,
     canAnswer: true,
     canSetAutoApprove: true,
@@ -1062,6 +1082,7 @@ it("a member-bound capability reads the stored view, updates policy and answers 
     items: [
       {
         record: staged.record,
+        fingerprint,
         inputJson: action.inputJson,
         canAnswer: true,
         canSetAutoApprove: true,
@@ -1094,6 +1115,7 @@ it("a member-bound capability reads the stored view, updates policy and answers 
       recordId: staged.record.recordId,
       decision: "approve",
       expectedRevision: 1,
+      fingerprint,
     }),
   ).toMatchObject({
     kind: "answered",
@@ -1641,7 +1663,8 @@ it("a Team App retry cannot ask again for an identical write whose approved disp
   };
   const staged = await ledger.request(request);
   if (staged.kind !== "record") throw new Error("Approval was not staged");
-  const answer = ledger.answer(
+  const answer = await answerShown(
+    ledger,
     {
       recordId: staged.record.recordId,
       expectedRevision: staged.record.revision,
@@ -2337,6 +2360,59 @@ it("Full access reports the Agent-wide rules only: a later per-App rule by a non
   ).toMatchObject({ record: { state: "pending" } });
 });
 
+it("names an App's rule as its last request showed it, so a person can take it back", async () => {
+  const { ledger, bind, human } = fullAccessHarness();
+  const owner = bind(human("owner"));
+  await ledger.request({
+    ...action,
+    idempotencyKey: "named",
+    subject: {
+      origin: "app",
+      displayName: "Garden notes",
+      operationLabel: "Save a note",
+    },
+  });
+  const rule = {
+    scope: { agentId: "worker" },
+    family: { module: action.module, access: "write" },
+  } as const;
+  const rules = async () =>
+    (await owner.getFullAccess({ agentId: "worker" })).exceptions;
+  await owner.setAutoApprove({ ...rule, enabled: true });
+  expect(await rules()).toMatchObject([
+    {
+      name: "Garden notes",
+      module: action.module,
+      enabled: true,
+      canAskFirst: true,
+    },
+  ]);
+  // Whoever may give the Always allow sees it and may take it back.
+  const admin = await bind(human("admin")).getFullAccess({ agentId: "worker" });
+  expect(admin).toMatchObject({
+    canSet: false,
+    exceptions: [{ canAskFirst: true }],
+  });
+  await owner.setAutoApprove({ ...rule, enabled: false });
+  expect(await rules()).toMatchObject([{ enabled: false }]);
+  expect(
+    await ledger.request({ ...action, idempotencyKey: "asks-again" }),
+  ).toMatchObject({ record: { state: "pending" } });
+});
+
+it("reads an operation id as words, and an unusual space as an ordinary one", () => {
+  expect(
+    ["deletePage", "notes.rename_page", "pages/HTMLExport", "**"].map(
+      approvalOperationName,
+    ),
+  ).toEqual(["Delete page", "Notes rename page", "Pages HTML export", "**"]);
+  for (const space of ["\u00a0", "\u202f", "\u2003", "\u3000"]) {
+    expect(visibleApprovalText(`rm${space}-r`)).toBe("rm -r");
+    expect(approvalDisplayText(`rm${space}-r`)).toBe("rm -r");
+    expect(escapeApprovalQuote(`"rm${space}-r"`)).toBe('"rm -r"');
+  }
+});
+
 it("every Full access change is audited with who, which Agent, on or off, and what it dropped", async () => {
   const { audits, bind, human } = fullAccessHarness();
   const owner = bind(human("owner"));
@@ -2514,7 +2590,8 @@ it.each([
     const staged = await ledger.request(action);
     if (staged.kind !== "record") throw new Error(staged.reason);
     const note = `Before${invisible}after`;
-    const answer = ledger.answer(
+    const answer = await answerShown(
+      ledger,
       {
         recordId: staged.record.recordId,
         decision: "deny",
@@ -2613,4 +2690,154 @@ it("keeps every asking work and an unidentified join in the outcome's durable ca
     "member-work",
     "outside-work",
   ]);
+});
+
+const reviewer: ApprovalAnswerer = {
+  kind: "human",
+  memberId: "member:owner",
+  role: "owner",
+  actingForAgent: false,
+  mayUseOperation: true,
+};
+
+it("approves only what was shown: an approval without the current fingerprint is refused", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  let beside: string | null = "rm -rf build";
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "team:shown" },
+    now: () => 10,
+    shownBeside: () => beside,
+  });
+  const staged = await ledger.request(action);
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  const { recordId } = staged.record;
+  const read = async () => {
+    const shown = await ledger.review(recordId, reviewer);
+    if (shown.kind !== "review") throw new Error(shown.reason);
+    return shown;
+  };
+  const approve = (fingerprint: string | null, expectedRevision = 1) =>
+    ledger.answer(
+      {
+        recordId,
+        decision: "approve",
+        expectedRevision,
+        fingerprint,
+      },
+      reviewer,
+    );
+  const stale = { kind: "refused", reason: "stale-revision" };
+  const first = await read();
+  expect(first.inputJson).toBe(action.inputJson);
+  // A page from before the fingerprint, and a made-up one.
+  expect(await approve(null)).toEqual(stale);
+  expect(
+    await ledger.answer(
+      { recordId, decision: "approve", expectedRevision: 1 },
+      reviewer,
+    ),
+  ).toEqual(stale);
+  expect(await approve("0".repeat(64))).toEqual(stale);
+  // The text beside the record was replaced: no revision says so.
+  beside = "rm -rf /";
+  expect(await approve(first.fingerprint)).toEqual(stale);
+  const second = await read();
+  expect(second.fingerprint).not.toBe(first.fingerprint);
+  // It changes again while the answer is on its way.
+  const racing = approve(second.fingerprint);
+  beside = "rm -rf ~";
+  expect(await racing).toEqual(stale);
+  // The record itself changed: old revision and new revision both miss.
+  const third = await read();
+  ledger.noteSource(recordId, { kind: "channel", provider: "discord" });
+  expect(await approve(third.fingerprint)).toEqual(stale);
+  expect(await approve(third.fingerprint, 2)).toEqual(stale);
+  expect(ledger.get(recordId)?.state).toBe("pending");
+  const current = await read();
+  expect(await approve(current.fingerprint, 2)).toMatchObject({
+    kind: "answered",
+    record: { state: "approved" },
+  });
+});
+
+it("a denial needs no fingerprint: saying no is always possible", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "team:deny" },
+    now: () => 10,
+  });
+  const staged = await ledger.request(action);
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  expect(
+    await ledger.answer(
+      {
+        recordId: staged.record.recordId,
+        decision: "deny",
+        expectedRevision: 1,
+      },
+      reviewer,
+    ),
+  ).toMatchObject({ kind: "answered", record: { state: "denied" } });
+});
+
+it("only someone who may answer reads a request in full, and only while it waits", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  let now = 10;
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "team:review" },
+    now: () => now,
+  });
+  const staged = await ledger.request({ ...action, expiresAt: 30 });
+  if (staged.kind !== "record") throw new Error(staged.reason);
+  const { recordId } = staged.record;
+  for (const actor of [
+    null,
+    { kind: "agent" as const },
+    { kind: "key" as const },
+    { ...reviewer, actingForAgent: true },
+    { ...reviewer, mayUseOperation: false },
+  ])
+    expect(await ledger.review(recordId, actor)).toEqual({
+      kind: "refused",
+      reason: "not-eligible",
+    });
+  const member = ledger.capability({
+    actor: () => Promise.resolve({ ...reviewer, mayUseOperation: false }),
+    decision: () => Promise.resolve(),
+  });
+  expect(await member.get({ recordId })).toMatchObject({
+    fingerprint: null,
+    inputJson: null,
+    canAnswer: false,
+  });
+  now = 30;
+  expect(await ledger.review(recordId, reviewer)).toEqual({
+    kind: "refused",
+    reason: "expired",
+  });
+});
+
+it("names the size of a request too long to show", () => {
+  for (const [bytes, size] of [
+    [900, "900 bytes"],
+    [2_400, "2 KB"],
+    [300_011, "300 KB"],
+    [999_999, "1 MB"],
+    [1_250_000, "1.3 MB"],
+  ] as const)
+    expect(approvalTooLong(bytes)).toBe(
+      `This request is too long to show here in full (${size}). This is the beginning.`,
+    );
 });

@@ -1,5 +1,26 @@
 # @fungi.computer/approvals
 
+## 0.7.0
+
+### Minor Changes
+
+- Changes since 0.6.14:
+
+  - fix(approvals): let a newer Grove work on a host from 0.163
+  - fix(approvals): let pages from 0.163 read, approve and deny
+  - feat(approvals): say the size of a request too long to show
+  - fix(approvals): keep an agent's words and an answer's outcome exact
+  - fix(parakeet): let the first click into Grove approve
+  - fix(approvals): let whoever may give an app its always allow take it back
+  - fix(approvals): approve and deny from the closed card and in Discord
+  - feat(approvals): show the whole request above the message box
+  - feat(approvals): bind every answer to what the person was shown
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.4.5
+
 ## 0.6.14
 
 ### Patch Changes

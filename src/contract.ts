@@ -129,6 +129,12 @@ export const ApprovalRefusalReasonSchema = Schema.Literals([
   "outcome-unknown",
   "identity-conflict",
 ]);
+/** The decision that stands when another answer got there first. */
+export const ApprovalStandingSchema = Schema.Literals([
+  "approved",
+  "denied",
+  "withdrawn",
+]);
 /** Human explanation for a denied approval; distinct from the typed refusal cause. */
 export const MAX_APPROVAL_DENIAL_NOTE_LENGTH = 512;
 /** Host-authored explanation of a refusal, distinct from a person's denial note. */
@@ -316,6 +322,8 @@ export type ApprovalRefusal = Readonly<{
   denialNote?: typeof ApprovalDenialNoteSchema.Type;
   refusalDetail?: typeof ApprovalRefusalDetailSchema.Type;
   refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+  /** With `already-answered` from `answer`: what was decided. */
+  stands?: typeof ApprovalStandingSchema.Type;
 }>;
 /** The member-bound capability. Host authentication supplies the actor. */
 export type Approvals = Readonly<{

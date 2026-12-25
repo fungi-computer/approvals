@@ -177,7 +177,7 @@ their own answer hook; the ledger keeps one claim and one effect attempt per
 record, so a duplicate waiter cannot dispatch twice.
 
 Store tests and the page/RPC consumer fixture do not establish the production
-behaviors of the hosts or the ten full-host laws.
+behaviors of the hosts.
 
 ## Host admission policy read
 

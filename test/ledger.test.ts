@@ -379,7 +379,11 @@ it("the first human answer wins across surfaces; replay never changes it", async
       { ...answer, decision: "deny" },
       { ...actor, kind: "human", role: "owner", memberId: "member:two" },
     ),
-  ).toEqual({ kind: "refused", reason: "already-answered" });
+  ).toEqual({
+    kind: "refused",
+    reason: "already-answered",
+    stands: "approved",
+  });
   expect(other.get(answer.recordId)).toMatchObject({
     state: "approved",
     revision: 2,
@@ -444,7 +448,11 @@ it("a person's denial note survives owner reopening and reaches the canonical re
         mayUseOperation: true,
       },
     ),
-  ).toEqual({ kind: "refused", reason: "already-answered" });
+  ).toEqual({
+    kind: "refused",
+    reason: "already-answered",
+    stands: "denied",
+  });
 });
 
 it("an empty plain denial has no human note in its durable result", async () => {
@@ -2841,3 +2849,57 @@ it("names the size of a request too long to show", () => {
       `This request is too long to show here in full (${size}). This is the beginning.`,
     );
 });
+
+it.each([
+  ["approve", "deny"],
+  ["deny", "approve"],
+] as const)(
+  "%s and %s from two tabs at once: one stands, the other is told which",
+  async (first, second) => {
+    const database = new DatabaseSync(":memory:");
+    onTestFinished(() => {
+      database.close();
+    });
+    const options = {
+      owner: fromNodeSqlite(database),
+      home: { kind: "team" as const, id: "team:one" },
+      now: () => 10,
+    };
+    const tabs = [
+      new ApprovalLedger(options),
+      new ApprovalLedger(options),
+    ] as const;
+    const staged = await tabs[0].request(action);
+    if (staged.kind !== "record") throw new Error(staged.reason);
+    const press = (tab: ApprovalLedger, decision: "approve" | "deny") =>
+      answerShown(
+        tab,
+        {
+          recordId: staged.record.recordId,
+          decision,
+          expectedRevision: staged.record.revision,
+        },
+        {
+          kind: "human",
+          memberId: "member:owner",
+          role: "owner",
+          actingForAgent: false,
+          mayUseOperation: true,
+        },
+      );
+
+    const results = await Promise.all([
+      press(tabs[0], first),
+      press(tabs[1], second),
+    ]);
+
+    const stored = tabs[0].get(staged.record.recordId);
+    expect(stored?.revision).toBe(2);
+    expect(results.filter(({ kind }) => kind === "answered")).toEqual([
+      { kind: "answered", record: stored },
+    ]);
+    expect(results.filter(({ kind }) => kind === "refused")).toEqual([
+      { kind: "refused", reason: "already-answered", stands: stored?.state },
+    ]);
+  },
+);

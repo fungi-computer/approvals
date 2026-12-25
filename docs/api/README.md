@@ -227,6 +227,7 @@ request(
   denialNote?: string;
   refusalDetail?: string;
   refusalCode?: "too_large" | "channel_approval_limit";
+  stands?: "denied" | "approved" | "withdrawn";
 }>
   | Readonly<{
   kind: "record";
@@ -333,30 +334,31 @@ action; created says whether this call staged the record.
 `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
 `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
 `"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
-`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; \}\> \|
-`Readonly`\<\{ `kind`: `"record"`; `record`: \{ `recordId`: `string`;
-`requester`: \{ `principalId`: `string`; `agentId`: `string` \| `null`;
-`sessionId`: `string` \| `null`; `displayName`: `string`; \}; `module`:
-`string`; `operation`: `string`; `access`: `"write"` \| `"external"`;
-`description`: \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`:
-`"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`:
-`"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{
-`origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`:
-`string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`;
-`summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \};
-`evidence?`: readonly `object`[]; `authorityFence`: `string`; `reversibility`:
-`"reversible"` \| `"irreversible-external"`; `state`: \| `"pending"` \|
-`"expired"` \| `"denied"` \| `"requested"` \| `"approved"` \| `"claimed"` \|
-`"applied"` \| `"withdrawn"` \| `"outcome_unknown"`; `by`: \| \{ `kind`:
-`"human"`; `memberId`: `string`; \} \| \{ `kind`: `"policy"`; \} \| `null`;
-`reason`: \| `"pending"` \| `"expired"` \| `"not-found"` \| `"not-eligible"` \|
-`"already-answered"` \| `"stale-revision"` \| `"declined"` \| `"fenced"` \|
-`"not-granted"` \| `"read-only"` \| `"not-executed"` \| `"in-flight"` \|
-`"outcome-unknown"` \| `"identity-conflict"` \| `null`; `withdrawalCause?`:
-`"restarted"` \| `"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`:
-`"too_large"` \| `"channel_approval_limit"`; `denialNote?`: `string`;
-`requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`;
-`revision`: `number`; \}; `created`: `boolean`; \}\>\>
+`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; `stands?`:
+`"denied"` \| `"approved"` \| `"withdrawn"`; \}\> \| `Readonly`\<\{ `kind`:
+`"record"`; `record`: \{ `recordId`: `string`; `requester`: \{ `principalId`:
+`string`; `agentId`: `string` \| `null`; `sessionId`: `string` \| `null`;
+`displayName`: `string`; \}; `module`: `string`; `operation`: `string`;
+`access`: `"write"` \| `"external"`; `description`: \{ `source?`: \| \{ `kind`:
+`"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`:
+readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[];
+\}; `title`: `string`; `subject?`: \{ `origin`: `"host"` \| `"app"`;
+`displayName`: `string`; `operationLabel`: `string`; \}; `fields?`: readonly
+`object`[]; `omittedFields?`: `number`; `summary?`: `string`; `inputBytes`:
+`number`; `inputSha256`: `string`; \}; `evidence?`: readonly `object`[];
+`authorityFence`: `string`; `reversibility`: `"reversible"` \|
+`"irreversible-external"`; `state`: \| `"pending"` \| `"expired"` \| `"denied"`
+\| `"requested"` \| `"approved"` \| `"claimed"` \| `"applied"` \| `"withdrawn"`
+\| `"outcome_unknown"`; `by`: \| \{ `kind`: `"human"`; `memberId`: `string`; \}
+\| \{ `kind`: `"policy"`; \} \| `null`; `reason`: \| `"pending"` \| `"expired"`
+\| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
+`"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
+`"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
+`"identity-conflict"` \| `null`; `withdrawalCause?`: `"restarted"` \|
+`"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`: `"too_large"` \|
+`"channel_approval_limit"`; `denialNote?`: `string`; `requestedAt`: `number`;
+`expiresAt`: `number`; `updatedAt`: `number`; `revision`: `number`; \};
+`created`: `boolean`; \}\>\>
 
 ##### fingerprint()
 
@@ -434,6 +436,7 @@ review(recordId, actor): Promise<
   denialNote?: string;
   refusalDetail?: string;
   refusalCode?: "too_large" | "channel_approval_limit";
+  stands?: "denied" | "approved" | "withdrawn";
 }>
   | Readonly<{
   kind: "review";
@@ -538,30 +541,31 @@ Read one waiting request in full, for a surface without a member capability.
 `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
 `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
 `"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
-`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; \}\> \|
-`Readonly`\<\{ `kind`: `"review"`; `record`: \{ `recordId`: `string`;
-`requester`: \{ `principalId`: `string`; `agentId`: `string` \| `null`;
-`sessionId`: `string` \| `null`; `displayName`: `string`; \}; `module`:
-`string`; `operation`: `string`; `access`: `"write"` \| `"external"`;
-`description`: \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`:
-`"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`:
-`"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{
-`origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`:
-`string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`;
-`summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \};
-`evidence?`: readonly `object`[]; `authorityFence`: `string`; `reversibility`:
-`"reversible"` \| `"irreversible-external"`; `state`: \| `"pending"` \|
-`"expired"` \| `"denied"` \| `"requested"` \| `"approved"` \| `"claimed"` \|
-`"applied"` \| `"withdrawn"` \| `"outcome_unknown"`; `by`: \| \{ `kind`:
-`"human"`; `memberId`: `string`; \} \| \{ `kind`: `"policy"`; \} \| `null`;
-`reason`: \| `"pending"` \| `"expired"` \| `"not-found"` \| `"not-eligible"` \|
-`"already-answered"` \| `"stale-revision"` \| `"declined"` \| `"fenced"` \|
-`"not-granted"` \| `"read-only"` \| `"not-executed"` \| `"in-flight"` \|
-`"outcome-unknown"` \| `"identity-conflict"` \| `null`; `withdrawalCause?`:
-`"restarted"` \| `"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`:
-`"too_large"` \| `"channel_approval_limit"`; `denialNote?`: `string`;
-`requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`;
-`revision`: `number`; \}; `inputJson`: `string`; `fingerprint`: `string`; \}\>\>
+`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; `stands?`:
+`"denied"` \| `"approved"` \| `"withdrawn"`; \}\> \| `Readonly`\<\{ `kind`:
+`"review"`; `record`: \{ `recordId`: `string`; `requester`: \{ `principalId`:
+`string`; `agentId`: `string` \| `null`; `sessionId`: `string` \| `null`;
+`displayName`: `string`; \}; `module`: `string`; `operation`: `string`;
+`access`: `"write"` \| `"external"`; `description`: \{ `source?`: \| \{ `kind`:
+`"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`:
+readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[];
+\}; `title`: `string`; `subject?`: \{ `origin`: `"host"` \| `"app"`;
+`displayName`: `string`; `operationLabel`: `string`; \}; `fields?`: readonly
+`object`[]; `omittedFields?`: `number`; `summary?`: `string`; `inputBytes`:
+`number`; `inputSha256`: `string`; \}; `evidence?`: readonly `object`[];
+`authorityFence`: `string`; `reversibility`: `"reversible"` \|
+`"irreversible-external"`; `state`: \| `"pending"` \| `"expired"` \| `"denied"`
+\| `"requested"` \| `"approved"` \| `"claimed"` \| `"applied"` \| `"withdrawn"`
+\| `"outcome_unknown"`; `by`: \| \{ `kind`: `"human"`; `memberId`: `string`; \}
+\| \{ `kind`: `"policy"`; \} \| `null`; `reason`: \| `"pending"` \| `"expired"`
+\| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
+`"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
+`"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
+`"identity-conflict"` \| `null`; `withdrawalCause?`: `"restarted"` \|
+`"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`: `"too_large"` \|
+`"channel_approval_limit"`; `denialNote?`: `string`; `requestedAt`: `number`;
+`expiresAt`: `number`; `updatedAt`: `number`; `revision`: `number`; \};
+`inputJson`: `string`; `fingerprint`: `string`; \}\>\>
 
 ##### answer()
 
@@ -586,6 +590,7 @@ answer(input, actor): Promise<
   denialNote?: string;
   refusalDetail?: string;
   refusalCode?: "too_large" | "channel_approval_limit";
+  stands?: "denied" | "approved" | "withdrawn";
 }>
   | Readonly<{
   kind: "answered";
@@ -694,30 +699,30 @@ grants. An approval must also carry the fingerprint of what was shown.
 `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
 `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
 `"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
-`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; \}\> \|
-`Readonly`\<\{ `kind`: `"answered"`; `record`: \{ `recordId`: `string`;
-`requester`: \{ `principalId`: `string`; `agentId`: `string` \| `null`;
-`sessionId`: `string` \| `null`; `displayName`: `string`; \}; `module`:
-`string`; `operation`: `string`; `access`: `"write"` \| `"external"`;
-`description`: \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`:
-`"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`:
-`"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{
-`origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`:
-`string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`;
-`summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \};
-`evidence?`: readonly `object`[]; `authorityFence`: `string`; `reversibility`:
-`"reversible"` \| `"irreversible-external"`; `state`: \| `"pending"` \|
-`"expired"` \| `"denied"` \| `"requested"` \| `"approved"` \| `"claimed"` \|
-`"applied"` \| `"withdrawn"` \| `"outcome_unknown"`; `by`: \| \{ `kind`:
-`"human"`; `memberId`: `string`; \} \| \{ `kind`: `"policy"`; \} \| `null`;
-`reason`: \| `"pending"` \| `"expired"` \| `"not-found"` \| `"not-eligible"` \|
-`"already-answered"` \| `"stale-revision"` \| `"declined"` \| `"fenced"` \|
-`"not-granted"` \| `"read-only"` \| `"not-executed"` \| `"in-flight"` \|
-`"outcome-unknown"` \| `"identity-conflict"` \| `null`; `withdrawalCause?`:
-`"restarted"` \| `"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`:
-`"too_large"` \| `"channel_approval_limit"`; `denialNote?`: `string`;
-`requestedAt`: `number`; `expiresAt`: `number`; `updatedAt`: `number`;
-`revision`: `number`; \}; \}\>\>
+`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; `stands?`:
+`"denied"` \| `"approved"` \| `"withdrawn"`; \}\> \| `Readonly`\<\{ `kind`:
+`"answered"`; `record`: \{ `recordId`: `string`; `requester`: \{ `principalId`:
+`string`; `agentId`: `string` \| `null`; `sessionId`: `string` \| `null`;
+`displayName`: `string`; \}; `module`: `string`; `operation`: `string`;
+`access`: `"write"` \| `"external"`; `description`: \{ `source?`: \| \{ `kind`:
+`"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`:
+readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[];
+\}; `title`: `string`; `subject?`: \{ `origin`: `"host"` \| `"app"`;
+`displayName`: `string`; `operationLabel`: `string`; \}; `fields?`: readonly
+`object`[]; `omittedFields?`: `number`; `summary?`: `string`; `inputBytes`:
+`number`; `inputSha256`: `string`; \}; `evidence?`: readonly `object`[];
+`authorityFence`: `string`; `reversibility`: `"reversible"` \|
+`"irreversible-external"`; `state`: \| `"pending"` \| `"expired"` \| `"denied"`
+\| `"requested"` \| `"approved"` \| `"claimed"` \| `"applied"` \| `"withdrawn"`
+\| `"outcome_unknown"`; `by`: \| \{ `kind`: `"human"`; `memberId`: `string`; \}
+\| \{ `kind`: `"policy"`; \} \| `null`; `reason`: \| `"pending"` \| `"expired"`
+\| `"not-found"` \| `"not-eligible"` \| `"already-answered"` \|
+`"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
+`"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
+`"identity-conflict"` \| `null`; `withdrawalCause?`: `"restarted"` \|
+`"call-ended"`; `refusalDetail?`: `string`; `refusalCode?`: `"too_large"` \|
+`"channel_approval_limit"`; `denialNote?`: `string`; `requestedAt`: `number`;
+`expiresAt`: `number`; `updatedAt`: `number`; `revision`: `number`; \}; \}\>\>
 
 ##### setAutoApprove()
 
@@ -742,6 +747,7 @@ setAutoApprove(input, setter):
   denialNote?: string;
   refusalDetail?: string;
   refusalCode?: "too_large" | "channel_approval_limit";
+  stands?: "denied" | "approved" | "withdrawn";
 }>
   | Readonly<{
   kind: "updated";
@@ -780,10 +786,11 @@ Policy changes are attributed; an Agent can never enable its own writes.
 `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
 `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
 `"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
-`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; \}\> \|
-`Readonly`\<\{ `kind`: `"updated"`; `rule`: \{ `scope`: \{ `agentId`: `string`
-\| `null`; \}; `family`: \{ `module`: `string` \| `null`; `access`: `"write"` \|
-`"external"`; \}; `enabled`: `boolean`; \}; \}\>
+`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; `stands?`:
+`"denied"` \| `"approved"` \| `"withdrawn"`; \}\> \| `Readonly`\<\{ `kind`:
+`"updated"`; `rule`: \{ `scope`: \{ `agentId`: `string` \| `null`; \}; `family`:
+\{ `module`: `string` \| `null`; `access`: `"write"` \| `"external"`; \};
+`enabled`: `boolean`; \}; \}\>
 
 ##### fullAccess()
 
@@ -833,6 +840,7 @@ setFullAccess(
   denialNote?: string;
   refusalDetail?: string;
   refusalCode?: "too_large" | "channel_approval_limit";
+  stands?: "denied" | "approved" | "withdrawn";
 }>
   | Readonly<{
   kind: "updated";
@@ -866,9 +874,10 @@ host's audit with what it dropped.
 `"stale-revision"` \| `"declined"` \| `"fenced"` \| `"not-granted"` \|
 `"read-only"` \| `"not-executed"` \| `"in-flight"` \| `"outcome-unknown"` \|
 `"identity-conflict"`; `denialNote?`: `string`; `refusalDetail?`: `string`;
-`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; \}\> \|
-`Readonly`\<\{ `kind`: `"updated"`; `state`: \{ `agentId`: `string`; `enabled`:
-`boolean`; `exceptions`: readonly `object`[]; `canSet`: `boolean`; \}; \}\>
+`refusalCode?`: `"too_large"` \| `"channel_approval_limit"`; `stands?`:
+`"denied"` \| `"approved"` \| `"withdrawn"`; \}\> \| `Readonly`\<\{ `kind`:
+`"updated"`; `state`: \{ `agentId`: `string`; `enabled`: `boolean`;
+`exceptions`: readonly `object`[]; `canSet`: `boolean`; \}; \}\>
 
 ##### selectAutoApprove()
 
@@ -1911,6 +1920,7 @@ type ApprovalRefusal = Readonly<{
   denialNote?: typeof ApprovalDenialNoteSchema.Type;
   refusalDetail?: typeof ApprovalRefusalDetailSchema.Type;
   refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+  stands?: typeof ApprovalStandingSchema.Type;
 }>;
 ```
 
@@ -2021,6 +2031,7 @@ type Approvals = Readonly<{
      denialNote?: typeof ApprovalDenialNoteSchema.Type;
      refusalDetail?: typeof ApprovalRefusalDetailSchema.Type;
      refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+     stands?: typeof ApprovalStandingSchema.Type;
    }>
      | Readonly<{
      kind: "answered";
@@ -2033,6 +2044,7 @@ type Approvals = Readonly<{
      denialNote?: typeof ApprovalDenialNoteSchema.Type;
      refusalDetail?: typeof ApprovalRefusalDetailSchema.Type;
      refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+     stands?: typeof ApprovalStandingSchema.Type;
    }>
      | Readonly<{
      kind: "updated";
@@ -2051,6 +2063,7 @@ type Approvals = Readonly<{
      denialNote?: typeof ApprovalDenialNoteSchema.Type;
      refusalDetail?: typeof ApprovalRefusalDetailSchema.Type;
      refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+     stands?: typeof ApprovalStandingSchema.Type;
    }>
      | Readonly<{
      kind: "updated";
@@ -2300,7 +2313,7 @@ type ApprovalApplyResult =
       record: ApprovalRecord;
       output: typeof Schema.Json.Type;
     }>
-  | ApprovalRefusal;
+  | Omit<ApprovalRefusal, "stands">;
 ```
 
 The result of applying one approved record.
@@ -2529,6 +2542,18 @@ const ApprovalRefusalReasonSchema: Literals<
 ```
 
 Why a decision or apply was refused; unknown dispatch is never a denial.
+
+---
+
+### ApprovalStandingSchema
+
+```ts
+const ApprovalStandingSchema: Literals<
+  readonly ["approved", "denied", "withdrawn"]
+>;
+```
+
+The decision that stands when another answer got there first.
 
 ---
 
@@ -2928,6 +2953,7 @@ const ApprovalRefusalSchema: Struct<{
   refusalCode: optionalKey<
     Literals<readonly ["too_large", "channel_approval_limit"]>
   >;
+  stands: optionalKey<Literals<readonly ["approved", "denied", "withdrawn"]>>;
 }>;
 ```
 

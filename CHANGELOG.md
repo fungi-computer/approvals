@@ -1,5 +1,19 @@
 # @fungi.computer/approvals
 
+## 0.7.2
+
+### Patch Changes
+
+- Changes since 0.7.1:
+
+  - fix(approvals): leave the standing decision out of an applied write's
+    refusal
+  - fix(approvals): say which decision stands to the slower answer
+  - fix(approvals): drop an internal test name from the README
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.5.1
+
 ## 0.7.1
 
 ### Patch Changes

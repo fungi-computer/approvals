@@ -19,12 +19,19 @@ import {
   type Approvals,
   type ApprovalView,
   type ApprovalRefusal,
+  ApprovalStandingSchema,
   type ApprovalAnswerInput,
   type ApprovalListInput,
   type AutoApproveInput,
   type FullAccessState,
   type PendingApproval,
 } from "./contract.js";
+
+/** An approval stands through its claim and its run, whatever came of it. */
+const standing = (
+  state: ApprovalRecord["state"],
+): NonNullable<ApprovalRefusal["stands"]> =>
+  state === "denied" || state === "withdrawn" ? state : "approved";
 
 /** Canonical zero-effect or lifecycle refusal at a tool result boundary. */
 export const ApprovalRefusalSchema = Schema.Struct({
@@ -33,6 +40,7 @@ export const ApprovalRefusalSchema = Schema.Struct({
   denialNote: Schema.optionalKey(ApprovalDenialNoteSchema),
   refusalDetail: Schema.optionalKey(ApprovalRefusalDetailSchema),
   refusalCode: Schema.optionalKey(ApprovalRefusalCodeSchema),
+  stands: Schema.optionalKey(ApprovalStandingSchema),
 });
 
 /** Native owner of this ledger; the Local runtime supplies its own SQLite owner. */
@@ -197,7 +205,8 @@ export type ApprovalApplyResult =
       record: ApprovalRecord;
       output: typeof Schema.Json.Type;
     }>
-  | ApprovalRefusal;
+  // Only `answer` says what stands: applying a write never does.
+  | Omit<ApprovalRefusal, "stands">;
 
 /** The initial owner-controlled wait duration; passing the deadline never approves. */
 export const DEFAULT_APPROVAL_EXPIRY_MS = 24 * 60 * 60 * 1000;
@@ -812,7 +821,11 @@ export class ApprovalLedger {
       if (record.state === "expired")
         return { kind: "refused", reason: "expired" };
       if (record.state !== "pending")
-        return { kind: "refused", reason: "already-answered" };
+        return {
+          kind: "refused",
+          reason: "already-answered",
+          stands: standing(record.state),
+        };
       if (record.revision !== input.expectedRevision)
         return { kind: "refused", reason: "stale-revision" };
       // The digest was awaited: what it covered must still be what is stored.

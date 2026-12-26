@@ -106,6 +106,8 @@ export const ApprovalStateSchema = Schema.Literals([
   "pending",
   "approved",
   "claimed",
+  /** Approved and sent; the operation answered that it is still working. */
+  "waiting",
   "applied",
   "denied",
   "withdrawn",
@@ -124,6 +126,8 @@ export const ApprovalRefusalReasonSchema = Schema.Literals([
   "not-granted",
   "read-only",
   "not-executed",
+  /** It was sent and did not finish; nothing about it may claim success. */
+  "unfinished",
   "pending",
   "in-flight",
   "outcome-unknown",

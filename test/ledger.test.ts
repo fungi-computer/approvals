@@ -18,6 +18,7 @@ import {
   denialFeedbackOpening,
   approvalWithdrawalText,
   ApprovalViewSchema,
+  ApprovalRecordSchema,
   ApprovalAnswerInputSchema,
   MAX_APPROVAL_DENIAL_NOTE_LENGTH,
   ApprovalEvidenceSchema,
@@ -2903,3 +2904,73 @@ it.each([
     ]);
   },
 );
+
+it("sends a working operation again exactly as it was first sent, and keeps it readable", async () => {
+  const database = new DatabaseSync(":memory:");
+  onTestFinished(() => {
+    database.close();
+  });
+  let now = 10;
+  const ledger = new ApprovalLedger({
+    owner: fromNodeSqlite(database),
+    home: { kind: "team", id: "team:waiting" },
+    now: () => now,
+  });
+  const sent: Parameters<ApprovalApplyHost["dispatch"]>[0][] = [];
+  const host: ApprovalApplyHost = {
+    recheck: () =>
+      Promise.resolve({
+        kind: "authorized",
+        authorityFence: action.authorityFence,
+      }),
+    dispatch: (call) => {
+      sent.push(call);
+      return Promise.resolve(
+        sent.length === 1
+          ? { kind: "pending", retryAfterMs: 1, working: true }
+          : { kind: "completed", output: { saved: true } },
+      );
+    },
+  };
+  const set = ledger.setAutoApprove(
+    {
+      scope: { agentId: "worker" },
+      family: { module: "app:notes", access: "write" },
+      enabled: true,
+    },
+    {
+      kind: "human",
+      memberId: "local:owner",
+      role: "owner",
+      actingForAgent: false,
+      mayUseOperation: true,
+      mayManageAgent: true,
+    },
+  );
+  expect(set).toMatchObject({ kind: "updated" });
+  const staged = await ledger.submit(action, {
+    ...host,
+    recheck: () =>
+      Promise.resolve({
+        kind: "authorized",
+        authorityFence: action.authorityFence,
+      }),
+  });
+  expect(staged).toMatchObject({ kind: "waiting" });
+  const record = ledger.get(
+    staged.kind === "waiting" ? staged.record.recordId : "",
+  );
+  expect(Schema.decodeUnknownSync(ApprovalRecordSchema)(record).state).toBe(
+    "waiting",
+  );
+  // Asked to come back at once, it waits a second.
+  expect(ledger.dueWaits(1)).toEqual([]);
+  now += 1_000;
+  const [due] = ledger.dueWaits(1);
+  expect(await ledger.resume(due ?? "", host)).toMatchObject({
+    kind: "applied",
+  });
+  // A first send that gains an argument must hand it to every later one.
+  expect(Object.keys(sent[1] ?? {})).toEqual(Object.keys(sent[0] ?? {}));
+  expect(sent[1]?.input).toEqual(sent[0]?.input);
+});

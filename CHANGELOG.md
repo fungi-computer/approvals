@@ -1,5 +1,16 @@
 # @fungi.computer/approvals
 
+## 0.7.3
+
+### Patch Changes
+
+- Changes since 0.7.2:
+
+  - fix(approvals): wait for work only the last ask started
+  - fix(approvals): satisfy lint, types and API docs for waiting work
+  - fix(approvals): close the review findings on waiting app work
+  - fix(approvals): keep asking a pending app method until it settles
+
 ## 0.7.2
 
 ### Patch Changes

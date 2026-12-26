@@ -29,9 +29,12 @@ import {
 
 /** An approval stands through its claim and its run, whatever came of it. */
 const standing = (
-  state: ApprovalRecord["state"],
+  record: Pick<ApprovalRecord, "state" | "reason">,
 ): NonNullable<ApprovalRefusal["stands"]> =>
-  state === "denied" || state === "withdrawn" ? state : "approved";
+  (record.state === "denied" && record.reason !== "unfinished") ||
+  record.state === "withdrawn"
+    ? record.state
+    : "approved";
 
 /** Canonical zero-effect or lifecycle refusal at a tool result boundary. */
 export const ApprovalRefusalSchema = Schema.Struct({
@@ -151,6 +154,11 @@ export type ApprovalHostRefusal =
       reason: "not-executed";
       refusalDetail: string;
       refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
+    }>
+  | Readonly<{
+      kind: "refused";
+      reason: "unfinished";
+      refusalDetail: string;
     }>;
 /** Mycelium owns admission; the ledger compares its opaque fence, never grant grammar. */
 export type ApprovalAdmission =
@@ -159,6 +167,20 @@ export type ApprovalAdmission =
 /** Host verdict outside App JSON: only an attested zero-effect refusal is denied. */
 export type ApprovalDispatchCompletion =
   | Readonly<{ kind: "completed"; output: typeof Schema.Json.Type }>
+  /**
+   * The operation is still working: the ledger sends it again, under the same
+   * record, after `retryAfterMs`. `detail` is what to say if it never finishes.
+   */
+  | Readonly<{
+      kind: "pending";
+      retryAfterMs: number;
+      detail?: string;
+      /**
+       * The operation said it is working, not only that this ask could not be
+       * made. The wait is counted from the first such answer.
+       */
+      working?: true;
+    }>
   | ApprovalHostRefusal;
 /** Host-only adapter to the existing operation door; not an Agent continuation. */
 export type ApprovalApplyHost = Readonly<{
@@ -205,8 +227,20 @@ export type ApprovalApplyResult =
       record: ApprovalRecord;
       output: typeof Schema.Json.Type;
     }>
+  /** Sent and still working; the home asks again until it settles. */
+  | Readonly<{ kind: "waiting"; record: ApprovalRecord }>
   // Only `answer` says what stands: applying a write never does.
   | Omit<ApprovalRefusal, "stands">;
+
+/**
+ * How long a home keeps asking a working operation. Under the 30 minutes a
+ * unit hold lasts, so nothing is given up while its credit is still held.
+ */
+const APPROVAL_WAIT_MS = 25 * 60_000;
+/** A check that itself failed is tried again this much later. */
+const RECHECK_MS = 30_000;
+/** However soon an operation asks to be asked again, and however late. */
+const askAfter = (ms: number): number => Math.min(Math.max(ms, 1_000), 60_000);
 
 /** The initial owner-controlled wait duration; passing the deadline never approves. */
 export const DEFAULT_APPROVAL_EXPIRY_MS = 24 * 60 * 60 * 1000;
@@ -233,6 +267,15 @@ const decodePayload = Schema.decodeUnknownSync(
   }),
 );
 
+const decodeWait = Schema.decodeUnknownSync(
+  Schema.Struct({
+    next_at: Schema.Int,
+    deadline: Schema.Int,
+    detail: Schema.NullOr(Schema.String),
+    working: Schema.Int,
+  }),
+);
+
 const encodeText = (text: string) => new TextEncoder().encode(text);
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -240,6 +283,25 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return [...new Uint8Array(digest)]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/** A refusal after the operation was already sent never says it did not run. */
+function unfinished(
+  refusal:
+    ApprovalHostRefusal | Readonly<{ kind: "refused"; reason: "fenced" }>,
+): Extract<ApprovalHostRefusal, { reason: "unfinished" }> {
+  return {
+    kind: "refused",
+    reason: "unfinished",
+    refusalDetail:
+      "refusalDetail" in refusal
+        ? refusal.refusalDetail.slice(0, 512)
+        : refusal.reason === "read-only"
+          ? "This Agent's access to the App is now read-only."
+          : refusal.reason === "fenced"
+            ? "This Agent's access changed while it was being made."
+            : "This Agent no longer has access to the App.",
+  };
 }
 
 /** SQLite lifecycle beside Mycelium. Native owner transactions serialize every transition. */
@@ -287,6 +349,9 @@ export class ApprovalLedger {
     );
     options.owner.sql.exec(
       "CREATE TABLE IF NOT EXISTS approval_payloads (home_key TEXT NOT NULL, record_id TEXT NOT NULL, input_json TEXT NOT NULL, output_json TEXT, PRIMARY KEY (home_key, record_id))",
+    );
+    options.owner.sql.exec(
+      "CREATE TABLE IF NOT EXISTS approval_waits (home_key TEXT NOT NULL, record_id TEXT NOT NULL, next_at INTEGER NOT NULL, deadline INTEGER NOT NULL, detail TEXT, working INTEGER NOT NULL, PRIMARY KEY (home_key, record_id))",
     );
     options.owner.sql.exec(
       "CREATE TABLE IF NOT EXISTS approval_commands (home_key TEXT NOT NULL, record_id TEXT NOT NULL, command_id TEXT NOT NULL, PRIMARY KEY (home_key, record_id, command_id))",
@@ -507,6 +572,8 @@ export class ApprovalLedger {
           recordId: record.recordId,
           description: record.description,
         };
+      case "waiting":
+        return { kind: "waiting", record };
       case "applied": {
         // A human-approved result went to the call that waited for it.
         if (record.by?.kind !== "policy")
@@ -587,7 +654,7 @@ export class ApprovalLedger {
       if (request.onePendingPerAgent && request.requester.agentId !== null) {
         const pending = this.options.owner.sql
           .exec(
-            "SELECT record_id FROM approval_records WHERE home_key=? AND json_extract(record_json, '$.requester.agentId')=? AND json_extract(record_json, '$.module')=? AND json_extract(record_json, '$.state') IN ('pending','approved','claimed') ORDER BY record_id LIMIT 1",
+            "SELECT record_id FROM approval_records WHERE home_key=? AND json_extract(record_json, '$.requester.agentId')=? AND json_extract(record_json, '$.module')=? AND json_extract(record_json, '$.state') IN ('pending','approved','claimed','waiting') ORDER BY record_id LIMIT 1",
             this.homeKey,
             request.requester.agentId,
             request.module,
@@ -597,7 +664,9 @@ export class ApprovalLedger {
           const existing = this.get(decodeRecordId(pending).record_id);
           if (
             existing !== null &&
-            ["pending", "approved", "claimed"].includes(existing.state)
+            ["pending", "approved", "claimed", "waiting"].includes(
+              existing.state,
+            )
           )
             return {
               kind: "refused",
@@ -692,7 +761,8 @@ export class ApprovalLedger {
   /**
    * A fresh tool identity asking for the same App write while one is still
    * open joins that record: a person sees one card, never a stack of copies.
-   * A policy-approved record is applying inside its own call, so it is never joined.
+   * A policy-approved record is applying inside its own call, so it is never
+   * joined until it waits: asking again then would pay for the work twice.
    */
   private openDuplicate(
     request: ApprovalRequest,
@@ -706,7 +776,7 @@ export class ApprovalLedger {
       return null;
     const rows = this.options.owner.sql
       .exec(
-        "SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') IN ('requested', 'pending', 'approved', 'claimed') AND json_extract(record_json, '$.by.kind') IS NOT 'policy' AND json_extract(record_json, '$.requester.principalId') = ? AND json_extract(record_json, '$.requester.agentId') IS ? AND json_extract(record_json, '$.requester.sessionId') = ? AND json_extract(record_json, '$.module') = ? AND json_extract(record_json, '$.operation') = ? AND json_extract(record_json, '$.access') = ? AND json_extract(record_json, '$.authorityFence') = ? AND json_extract(record_json, '$.description.inputSha256') = ? ORDER BY record_id LIMIT 1",
+        "SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') IN ('requested', 'pending', 'approved', 'claimed', 'waiting') AND (json_extract(record_json, '$.by.kind') IS NOT 'policy' OR json_extract(record_json, '$.state') = 'waiting') AND json_extract(record_json, '$.requester.principalId') = ? AND json_extract(record_json, '$.requester.agentId') IS ? AND json_extract(record_json, '$.requester.sessionId') = ? AND json_extract(record_json, '$.module') = ? AND json_extract(record_json, '$.operation') = ? AND json_extract(record_json, '$.access') = ? AND json_extract(record_json, '$.authorityFence') = ? AND json_extract(record_json, '$.description.inputSha256') = ? ORDER BY record_id LIMIT 1",
         this.homeKey,
         request.requester.principalId,
         request.requester.agentId,
@@ -726,6 +796,7 @@ export class ApprovalLedger {
       (record.state === "pending" ||
         record.state === "approved" ||
         record.state === "claimed" ||
+        record.state === "waiting" ||
         record.state === "requested")
       ? record
       : null;
@@ -824,7 +895,7 @@ export class ApprovalLedger {
         return {
           kind: "refused",
           reason: "already-answered",
-          stands: standing(record.state),
+          stands: standing(record),
         };
       if (record.revision !== input.expectedRevision)
         return { kind: "refused", reason: "stale-revision" };
@@ -1136,6 +1207,8 @@ export class ApprovalLedger {
         ).n;
         if (left > 0) return;
         this.withdraw(recordId);
+        // Sent work goes on and may be saved and charged: it is still told.
+        if (this.get(recordId)?.state === "waiting") return;
         this.options.owner.sql.exec(
           "UPDATE approval_deliveries SET state = 'cancelled' WHERE home_key = ? AND record_id = ? AND state = 'owed'",
           this.homeKey,
@@ -1468,8 +1541,16 @@ export class ApprovalLedger {
         wake_at: Schema.NullOr(ApprovalRecordSchema.fields.expiresAt),
       }),
     );
-    const effects = decodeWake(row).wake_at;
-    return effects;
+    const waits = this.options.owner.sql
+      .exec(
+        "SELECT MIN(MIN(w.next_at, w.deadline)) AS wake_at FROM approval_waits w JOIN approval_records r ON r.home_key = w.home_key AND r.record_id = w.record_id WHERE w.home_key = ? AND json_extract(r.record_json, '$.state') = 'waiting'",
+        this.homeKey,
+      )
+      .toArray()[0];
+    const due = [decodeWake(row).wake_at, decodeWake(waits).wake_at].filter(
+      (at) => at !== null,
+    );
+    return due.length === 0 ? null : Math.min(...due);
   }
 
   /** Bounded approved work for the native owner; selection never claims or dispatches. */
@@ -1484,6 +1565,177 @@ export class ApprovalLedger {
       )
       .toArray()
       .map((row) => decode(row).record_id);
+  }
+
+  /** Waiting records due to be asked again, soonest first; no side effects. */
+  dueWaits(limit: number): readonly string[] {
+    return this.options.owner.sql
+      .exec(
+        "SELECT w.record_id AS record_id FROM approval_waits w JOIN approval_records r ON r.home_key = w.home_key AND r.record_id = w.record_id WHERE w.home_key = ? AND MIN(w.next_at, w.deadline) <= ? AND json_extract(r.record_json, '$.state') = 'waiting' ORDER BY MIN(w.next_at, w.deadline), w.record_id LIMIT ?",
+        this.homeKey,
+        this.options.now(),
+        limit,
+      )
+      .toArray()
+      .map((row) => decodeRecordId(row).record_id);
+  }
+
+  /**
+   * Ask a waiting operation again. It stays `waiting` while asked: the ask
+   * carries the same record identity, so a restart mid-ask simply asks once
+   * more. Past the deadline it ends unfinished without another ask.
+   */
+  async resume(
+    recordId: string,
+    host: ApprovalApplyHost,
+  ): Promise<ApprovalApplyResult> {
+    const record = this.get(recordId);
+    if (record?.state !== "waiting") return this.run(recordId, host);
+    const wait = decodeWait(
+      this.options.owner.sql
+        .exec(
+          "SELECT next_at, deadline, detail, working FROM approval_waits WHERE home_key = ? AND record_id = ?",
+          this.homeKey,
+          recordId,
+        )
+        .toArray()[0],
+    );
+    const now = this.options.now();
+    // Past the bound it is asked one last time: the work may be done and only
+    // its reply, or its charge, lost.
+    const last = now >= wait.deadline;
+    if (!last && now < wait.next_at) return { kind: "waiting", record };
+    const gaveUp = (detail: string | null | undefined) =>
+      this.finishDenied(record, {
+        kind: "refused",
+        reason: "unfinished",
+        refusalDetail:
+          `It was still not finished after ${String(APPROVAL_WAIT_MS / 60_000)} minutes. ${detail ?? ""}`
+            .trim()
+            .slice(0, 512),
+      });
+    const input = decodeJson(this.payload(recordId).input_json);
+    try {
+      const admission = await host.recheck(record, input);
+      if (admission.kind === "refused")
+        return this.finishDenied(record, unfinished(admission));
+      if (admission.authorityFence !== record.authorityFence)
+        return this.finishDenied(
+          record,
+          unfinished({ kind: "refused", reason: "fenced" }),
+        );
+      const completion = await this.send(host, record, input);
+      if (completion.kind === "pending") {
+        // Refusals only until now, and this last ask started the work: its
+        // wait begins here.
+        const started = wait.working === 0 && completion.working === true;
+        return last && !started
+          ? gaveUp(completion.detail ?? wait.detail)
+          : this.park(record, completion);
+      }
+      if (completion.kind === "refused")
+        return this.finishDenied(record, unfinished(completion));
+      return this.finishApplied(record, completion.output);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : undefined;
+      // The same identity is safe to send again; only the deadline ends it.
+      return last
+        ? gaveUp(detail ?? wait.detail)
+        : this.park(record, {
+            kind: "pending",
+            retryAfterMs: RECHECK_MS,
+            ...(detail !== undefined && { detail }),
+          });
+    }
+  }
+
+  /**
+   * The one place a recorded operation is sent. Whatever the first send
+   * carries for this record, every later ask carries too.
+   */
+  private send(
+    host: ApprovalApplyHost,
+    record: ApprovalRecord,
+    input: typeof Schema.Json.Type,
+  ): Promise<ApprovalDispatchCompletion> {
+    return host.dispatch({ record, input });
+  }
+
+  /**
+   * Keep a sent, unfinished operation: the one transition into `waiting` and
+   * each later ask. It owes the asking Session exactly one follow-up and holds
+   * it until then, also when a policy sent it without a card.
+   */
+  private park(
+    record: ApprovalRecord,
+    completion: Extract<ApprovalDispatchCompletion, { kind: "pending" }>,
+  ): ApprovalApplyResult {
+    return this.options.owner.transactionSync(() => {
+      const current = this.get(record.recordId);
+      if (
+        current?.state !== record.state ||
+        current.revision !== record.revision
+      )
+        return { kind: "refused", reason: "outcome-unknown" };
+      const now = this.options.now();
+      this.options.owner.sql.exec(
+        "INSERT INTO approval_waits (home_key, record_id, next_at, deadline, detail, working) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (home_key, record_id) DO UPDATE SET next_at = excluded.next_at, deadline = CASE WHEN working = 0 AND excluded.working = 1 THEN excluded.deadline ELSE deadline END, detail = COALESCE(excluded.detail, detail), working = MAX(working, excluded.working)",
+        this.homeKey,
+        record.recordId,
+        now + askAfter(completion.retryAfterMs),
+        now + APPROVAL_WAIT_MS,
+        completion.detail?.slice(0, 512) ?? null,
+        completion.working === true ? 1 : 0,
+      );
+      if (current.state === "waiting")
+        return { kind: "waiting", record: current };
+      const waiting: ApprovalRecord = {
+        ...current,
+        state: "waiting",
+        updatedAt: now,
+        revision: current.revision + 1,
+      };
+      this.save(waiting);
+      // A Stop while it was first being sent cancelled the update; work that
+      // goes on is still told.
+      this.options.owner.sql.exec(
+        "INSERT INTO approval_deliveries (home_key, record_id, state, attempts, next_at) VALUES (?, ?, 'owed', 0, 0) ON CONFLICT (home_key, record_id) DO UPDATE SET state = 'owed' WHERE state = 'cancelled'",
+        this.homeKey,
+        record.recordId,
+      );
+      this.expectHold(record.recordId);
+      return { kind: "waiting", record: waiting };
+    });
+  }
+
+  private finishApplied(
+    record: ApprovalRecord,
+    output: typeof Schema.Json.Type,
+  ): ApprovalApplyResult {
+    const outputJson = encodeJson(output);
+    return this.options.owner.transactionSync(() => {
+      const current = this.get(record.recordId);
+      if (
+        current?.state !== record.state ||
+        current.revision !== record.revision
+      )
+        return { kind: "refused", reason: "outcome-unknown" };
+      this.options.owner.sql.exec(
+        "UPDATE approval_payloads SET output_json = ? WHERE home_key = ? AND record_id = ?",
+        outputJson,
+        this.homeKey,
+        record.recordId,
+      );
+      this.forgetWait(record.recordId);
+      const applied: ApprovalRecord = {
+        ...current,
+        state: "applied",
+        updatedAt: this.options.now(),
+        revision: current.revision + 1,
+      };
+      this.save(applied);
+      return { kind: "applied", record: applied, output };
+    });
   }
 
   /**
@@ -1562,6 +1814,8 @@ export class ApprovalLedger {
           kind: "refused",
           reason: "outcome-unknown",
         } satisfies ApprovalRefusal;
+      if (record.state === "waiting")
+        return { kind: "waiting", record } satisfies ApprovalApplyResult;
       if (record.state !== "approved")
         return { kind: "refused", reason: "pending" } satisfies ApprovalRefusal;
       const input = decodeJson(this.payload(recordId).input_json);
@@ -1588,36 +1842,12 @@ export class ApprovalLedger {
           kind: "refused",
           reason: "fenced",
         });
-      const completion = await host.dispatch({
-        record: claim.record,
-        input: claim.input,
-      });
+      const completion = await this.send(host, claim.record, claim.input);
+      if (completion.kind === "pending")
+        return this.park(claim.record, completion);
       if (completion.kind === "refused")
         return this.finishDenied(claim.record, completion);
-      const output = completion.output;
-      const outputJson = encodeJson(output);
-      return this.options.owner.transactionSync(() => {
-        const current = this.get(recordId);
-        if (
-          current?.state !== "claimed" ||
-          current.revision !== claim.record.revision
-        )
-          return { kind: "refused", reason: "outcome-unknown" };
-        this.options.owner.sql.exec(
-          "UPDATE approval_payloads SET output_json = ? WHERE home_key = ? AND record_id = ?",
-          outputJson,
-          this.homeKey,
-          recordId,
-        );
-        const applied: ApprovalRecord = {
-          ...current,
-          state: "applied",
-          updatedAt: this.options.now(),
-          revision: current.revision + 1,
-        };
-        this.save(applied);
-        return { kind: "applied", record: applied, output };
-      });
+      return this.finishApplied(claim.record, completion.output);
     } catch {
       // A failed authority read or dispatch cannot authorize a retry of a durable claim.
       return this.options.owner.transactionSync(() => {
@@ -1639,6 +1869,14 @@ export class ApprovalLedger {
     }
   }
 
+  private forgetWait(recordId: string): void {
+    this.options.owner.sql.exec(
+      "DELETE FROM approval_waits WHERE home_key = ? AND record_id = ?",
+      this.homeKey,
+      recordId,
+    );
+  }
+
   private finishDenied(
     record: ApprovalRecord,
     refusal:
@@ -1648,7 +1886,9 @@ export class ApprovalLedger {
       const current = this.get(record.recordId);
       if (
         current === null ||
-        (current.state !== "claimed" && current.state !== "approved") ||
+        (current.state !== "claimed" &&
+          current.state !== "approved" &&
+          current.state !== "waiting") ||
         current.state !== record.state ||
         current.revision !== record.revision
       )
@@ -1658,11 +1898,12 @@ export class ApprovalLedger {
         "refusalDetail" in refusal
           ? {
               refusalDetail: refusal.refusalDetail,
-              ...(refusal.refusalCode !== undefined && {
+              ...("refusalCode" in refusal && {
                 refusalCode: refusal.refusalCode,
               }),
             }
           : {};
+      this.forgetWait(record.recordId);
       this.save({
         ...current,
         state: "denied",

@@ -1,5 +1,14 @@
 # @fungi.computer/approvals
 
+## 0.8.0
+
+### Minor Changes
+
+- Changes since 0.7.3:
+
+  - fix(approvals): show an app's grouped input on its card, in an order we set
+  - feat(approvals): let an app say in plain words what its approval card asks
+
 ## 0.7.3
 
 ### Patch Changes

@@ -91,6 +91,13 @@ export type ApprovalInputField = Readonly<{
   value: string;
 }>;
 
+/** A plain key as words; any other keeps its exact quoted name. */
+function fieldLabel(key: string): string {
+  if (!plainKey.test(key)) return JSON.stringify(key);
+  const words = key.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").toLowerCase();
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
 /**
  * Every top-level field of the exact input under its own label. Text keeps its
  * spaces and lines, everything else is JSON, and a hidden character is spelled
@@ -105,12 +112,9 @@ export function approvalInputFields(
   if (fields.length === 0)
     return [{ label: "", value: visibleApprovalLines(inputJson) }];
   const named = fields.map(([key, value]) => {
-    const words = key.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").toLowerCase();
     return {
       key: JSON.stringify(key),
-      label: plainKey.test(key)
-        ? `${words.charAt(0).toUpperCase()}${words.slice(1)}`
-        : JSON.stringify(key),
+      label: fieldLabel(key),
       value:
         isText(value) && !looksLikeJson.test(value)
           ? value
@@ -123,4 +127,93 @@ export function approvalInputFields(
     ),
     value: visibleApprovalLines(value),
   }));
+}
+
+/** A field that names something only a machine reads: an identity, revision or digest. */
+const machineKey =
+  /^(?:id|ids|computer|basedOn|revision|digest|sha256|authorityFence)$|[a-z0-9](?:Id|Ids|ID|Sha256|Digest|Revision)$/u;
+/** A value that is such a name, whatever its field is called. */
+const machineValue =
+  /^(?:(?:[a-z]+:)?[a-z]+_(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:sha256:)?[0-9a-f]{32,})$/u;
+const isFlag = Schema.is(Schema.Boolean);
+const isCount = Schema.is(Schema.Number);
+const isList = Schema.is(Schema.Array(Schema.Json));
+
+/** One value as a person reads it, or undefined when only Details can show it. */
+function plainValue(value: Schema.Json): string | undefined {
+  if (value === null) return "None";
+  if (isFlag(value)) return value ? "Yes" : "No";
+  if (isCount(value)) return String(value);
+  if (isText(value)) {
+    if (machineValue.test(value)) return undefined;
+    return looksLikeJson.test(value) ? JSON.stringify(value) : value;
+  }
+  return undefined;
+}
+
+/** A list of plain values, one a line; an item with its own lines is quoted. */
+function plainList(value: Schema.Json): string | undefined {
+  if (!isList(value)) return plainValue(value);
+  if (value.length === 0) return "None";
+  const lines = value.map((item) => {
+    const shown = plainValue(item);
+    return shown?.includes("\n") === true ? JSON.stringify(shown) : shown;
+  });
+  return lines.every((line) => line !== undefined)
+    ? lines.join("\n")
+    : undefined;
+}
+
+/** What of an input reads plainly, and how many of its fields do not. */
+export type ApprovalPlainFields = Readonly<{
+  /** The fields a person can read, whole. */
+  fields: readonly ApprovalInputField[];
+  /** How many fields only the complete input shows. */
+  more: number;
+}>;
+
+const isGroup = Schema.is(Schema.Record(Schema.String, Schema.Json));
+
+/**
+ * The input's fields with one level of nesting opened: a group of fields gives
+ * its own, each under the path that leads to it. The record's order is kept.
+ */
+function openedFields(input: Readonly<Record<string, Schema.Json>>) {
+  return Object.entries(input).flatMap(([key, value]) =>
+    !machineKey.test(key) && isGroup(value) && Object.keys(value).length > 0
+      ? Object.entries(value).map(([inner, held]) => ({
+          path: [key, inner],
+          key: inner,
+          value: held,
+        }))
+      : [{ path: [key], key, value }],
+  );
+}
+
+/**
+ * The input's fields a person can read without knowing the tool: text, numbers,
+ * yes or no, and lists of those, at the top or one group down. Identities and
+ * anything nested deeper are only counted, in `more`, for the caller to say
+ * that the complete input holds them. Nothing shown is shortened. Two fields
+ * that would read the same show their exact paths.
+ */
+export function approvalPlainFields(inputJson: string): ApprovalPlainFields {
+  const decoded = Option.getOrUndefined(decodeFields(inputJson));
+  if (decoded === undefined) return { fields: [], more: 1 };
+  const all = openedFields(decoded);
+  const shown = all.flatMap(({ path, key, value }) => {
+    const text = machineKey.test(key) ? undefined : plainList(value);
+    return text === undefined ? [] : [{ path, label: fieldLabel(key), text }];
+  });
+  return {
+    fields: shown.map(({ path, label, text }) => ({
+      label: visibleApprovalText(
+        shown.filter((other) => other.label === label).length > 1
+          ? path.map((part) => JSON.stringify(part)).join(".")
+          : label,
+      ),
+      value: visibleApprovalLines(text),
+    })),
+    more: all.length - shown.length,
+  };
 }

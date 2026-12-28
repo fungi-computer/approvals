@@ -1,5 +1,12 @@
 # @fungi.computer/approvals
 
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.5.2
+
 ## 0.8.0
 
 ### Minor Changes

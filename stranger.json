@@ -12,6 +12,8 @@
     "package/dist/ledger.js",
     "package/dist/page.d.ts",
     "package/dist/page.js",
+    "package/dist/price.d.ts",
+    "package/dist/price.js",
     "package/dist/text.d.ts",
     "package/dist/text.js",
     "package/docs/api/README.md",

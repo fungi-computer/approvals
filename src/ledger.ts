@@ -26,6 +26,7 @@ import {
   type FullAccessState,
   type PendingApproval,
 } from "./contract.js";
+import { priceLine, withPrice } from "./price.js";
 
 /** An approval stands through its claim and its run, whatever came of it. */
 const standing = (
@@ -114,6 +115,11 @@ export type ApprovalRequest = Readonly<{
   requireHumanApproval?: boolean;
   /** Host-attested matching command-prefix policy; independent of the general auto-approve switch. */
   prefixPolicyApproved?: boolean;
+  /**
+   * What this call will cost the Team. The card shows it and an approval covers
+   * that much; a higher price asks again.
+   */
+  priceMilliunits?: number;
 }>;
 
 /** Host-only policy read for an admitted Agent/module/access selection, not execution authority. */
@@ -168,6 +174,17 @@ export type ApprovalAdmission =
 export type ApprovalDispatchCompletion =
   | Readonly<{ kind: "completed"; output: typeof Schema.Json.Type }>
   /**
+   * The real price was above the limit this call ran under: nothing was held or
+   * spent. The record becomes an ordinary card showing the new price. Only a
+   * call with a limit.
+   */
+  | Readonly<{
+      kind: "over_limit";
+      priceMilliunits: number;
+      /** What this call's finished parts already cost, whatever is answered. */
+      spentMilliunits?: number;
+    }>
+  /**
    * The operation is still working: the ledger sends it again, under the same
    * record, after `retryAfterMs`. `detail` is what to say if it never finishes.
    */
@@ -194,6 +211,8 @@ export type ApprovalApplyHost = Readonly<{
     request: Readonly<{
       record: ApprovalRecord;
       input: typeof Schema.Json.Type;
+      /** The most this call may cost: the price its card showed. */
+      limitMilliunits?: number;
     }>,
   ) => Promise<ApprovalDispatchCompletion>;
 }>;
@@ -346,6 +365,9 @@ export class ApprovalLedger {
     );
     options.owner.sql.exec(
       "CREATE INDEX IF NOT EXISTS approval_records_by_state ON approval_records (home_key, json_extract(record_json, '$.state'), record_id)",
+    );
+    options.owner.sql.exec(
+      "CREATE TABLE IF NOT EXISTS approval_prices (home_key TEXT NOT NULL, record_id TEXT NOT NULL, price INTEGER NOT NULL, line TEXT NOT NULL, PRIMARY KEY (home_key, record_id))",
     );
     options.owner.sql.exec(
       "CREATE TABLE IF NOT EXISTS approval_payloads (home_key TEXT NOT NULL, record_id TEXT NOT NULL, input_json TEXT NOT NULL, output_json TEXT, PRIMARY KEY (home_key, record_id))",
@@ -701,6 +723,13 @@ export class ApprovalLedger {
         description = { ...description, source: request.source };
       if (request.summary !== undefined)
         description = { ...description, summary: request.summary };
+      const price = autoApproved ? undefined : request.priceMilliunits;
+      const said = price === undefined ? undefined : priceLine(price);
+      if (said !== undefined)
+        description = {
+          ...description,
+          summary: withPrice(said, request.summary ?? ""),
+        };
       if (request.fields !== undefined) {
         description = {
           ...description,
@@ -751,10 +780,82 @@ export class ApprovalLedger {
         recordId,
         request.inputJson,
       );
+      if (price !== undefined && said !== undefined)
+        this.savePrice(recordId, price, said);
       if (request.commandId !== undefined)
         this.recordAskingWork(recordId, request.commandId);
       onCreated?.(record);
       return { kind: "record", record, created: true };
+    });
+  }
+
+  private savePrice(recordId: string, price: number, line: string): void {
+    this.options.owner.sql.exec(
+      "INSERT INTO approval_prices (home_key, record_id, price, line) VALUES (?, ?, ?, ?) ON CONFLICT (home_key, record_id) DO UPDATE SET price = excluded.price, line = excluded.line",
+      this.homeKey,
+      recordId,
+      price,
+      line,
+    );
+  }
+
+  private cardPrice(recordId: string) {
+    const raw = this.options.owner.sql
+      .exec(
+        "SELECT price, line FROM approval_prices WHERE home_key = ? AND record_id = ?",
+        this.homeKey,
+        recordId,
+      )
+      .toArray()[0];
+    return raw === undefined
+      ? undefined
+      : Schema.decodeUnknownSync(
+          Schema.Struct({ price: Schema.Int, line: Schema.String }),
+        )(raw);
+  }
+
+  /** The most an approved record's call may cost: the price its card showed. */
+  private limit(recordId: string): number | undefined {
+    return this.cardPrice(recordId)?.price;
+  }
+
+  /**
+   * The real price passed what was approved and nothing was held: the same
+   * record is a card again, with the new price and a full day to answer it.
+   */
+  private askAfterAll(
+    sent: ApprovalRecord,
+    priceMilliunits: number,
+    spentMilliunits?: number,
+  ): ApprovalApplyResult {
+    if (this.limit(sent.recordId) === undefined)
+      throw new Error("A call without a limit cannot go over it");
+    return this.options.owner.transactionSync(() => {
+      const current = this.get(sent.recordId);
+      if (current?.state !== sent.state || current.revision !== sent.revision)
+        return { kind: "refused", reason: "outcome-unknown" };
+      this.forgetWait(sent.recordId);
+      const shown = this.cardPrice(sent.recordId);
+      const line = priceLine(priceMilliunits, shown?.price, spentMilliunits);
+      const summary = current.description.summary ?? "";
+      this.savePrice(sent.recordId, priceMilliunits, line);
+      const now = this.options.now();
+      this.save({
+        ...current,
+        description: {
+          ...current.description,
+          summary: withPrice(
+            line,
+            shown === undefined ? summary : summary.slice(shown.line.length),
+          ),
+        },
+        state: "pending",
+        by: null,
+        updatedAt: now,
+        expiresAt: now + DEFAULT_APPROVAL_EXPIRY_MS,
+        revision: current.revision + 1,
+      });
+      return { kind: "refused", reason: "pending" };
     });
   }
 
@@ -1625,6 +1726,12 @@ export class ApprovalLedger {
           unfinished({ kind: "refused", reason: "fenced" }),
         );
       const completion = await this.send(host, record, input);
+      if (completion.kind === "over_limit")
+        return this.askAfterAll(
+          record,
+          completion.priceMilliunits,
+          completion.spentMilliunits,
+        );
       if (completion.kind === "pending") {
         // Refusals only until now, and this last ask started the work: its
         // wait begins here.
@@ -1658,7 +1765,11 @@ export class ApprovalLedger {
     record: ApprovalRecord,
     input: typeof Schema.Json.Type,
   ): Promise<ApprovalDispatchCompletion> {
-    return host.dispatch({ record, input });
+    const limit = this.limit(record.recordId);
+    const call = { record, input };
+    return host.dispatch(
+      limit === undefined ? call : { ...call, limitMilliunits: limit },
+    );
   }
 
   /**
@@ -1843,6 +1954,12 @@ export class ApprovalLedger {
           reason: "fenced",
         });
       const completion = await this.send(host, claim.record, claim.input);
+      if (completion.kind === "over_limit")
+        return this.askAfterAll(
+          claim.record,
+          completion.priceMilliunits,
+          completion.spentMilliunits,
+        );
       if (completion.kind === "pending")
         return this.park(claim.record, completion);
       if (completion.kind === "refused")

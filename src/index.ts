@@ -33,3 +33,4 @@ export {
   escapeApprovalQuote,
   visibleApprovalText,
 } from "./text.js";
+export { APPROVAL_PRICE_UNKNOWN, approvalPriceWords } from "./price.js";

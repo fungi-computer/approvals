@@ -1,5 +1,14 @@
 # @fungi.computer/approvals
 
+## 0.8.2
+
+### Patch Changes
+
+- Changes since 0.8.1:
+
+  - fix(approvals): say the price on the channel card and never below the charge
+  - fix(approvals): show the exact price on a paid card and hold approve to it
+
 ## 0.8.1
 
 ### Patch Changes

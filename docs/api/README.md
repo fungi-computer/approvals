@@ -913,6 +913,26 @@ choice.
 
 `boolean`
 
+##### end()
+
+```ts
+end(recordId, refusalDetail): void;
+```
+
+End a request its host can no longer run, in the host's own words. An approval
+of it would be refused, so it does not stay on screen.
+
+###### Parameters
+
+| Parameter       | Type     |
+| --------------- | -------- |
+| `recordId`      | `string` |
+| `refusalDetail` | `string` |
+
+###### Returns
+
+`void`
+
 ##### withdraw()
 
 ```ts
@@ -1545,12 +1565,18 @@ deadline it ends unfinished without another ask.
 ##### withdrawPolicyApproved()
 
 ```ts
-withdrawPolicyApproved(): number;
+withdrawPolicyApproved(keepModule?): number;
 ```
 
 Team boot: a policy approval applies inside the call that asked, and that call
 died with its isolate, so the unclaimed record must never run alone. One bounded
 batch; a caller repeats until it returns 0.
+
+###### Parameters
+
+| Parameter    | Type     | Default value |
+| ------------ | -------- | ------------- |
+| `keepModule` | `string` | `""`          |
 
 ###### Returns
 
@@ -2087,6 +2113,12 @@ type Approvals = Readonly<{
      inputJson: string | null;
      canAnswer: boolean;
      canSetAutoApprove: boolean;
+     outside?: {
+        place: string;
+        author: string;
+        words: string | null;
+        link: string;
+     };
    }
     | null>;
   answer: Promise<
@@ -2877,6 +2909,12 @@ const ApprovalViewSchema: Struct<{
   inputJson: NullOr<String>;
   canAnswer: Boolean;
   canSetAutoApprove: Boolean;
+  outside: optionalKey<Struct<{
+     place: String;
+     author: String;
+     words: NullOr<String>;
+     link: String;
+  }>>;
 }>;
 ```
 

@@ -1,5 +1,14 @@
 # @fungi.computer/approvals
 
+## 0.9.0
+
+### Minor Changes
+
+- Changes since 0.8.2:
+
+  - feat(discord): let the owner have a followed channel answer by itself
+  - feat(discord): make an approval show the question and always work or say why
+
 ## 0.8.2
 
 ### Patch Changes

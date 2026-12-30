@@ -223,6 +223,22 @@ export const ApprovalViewSchema = Schema.Struct({
   inputJson: Schema.NullOr(Schema.String),
   canAnswer: Schema.Boolean,
   canSetAutoApprove: Schema.Boolean,
+  /**
+   * What someone outside the Team wrote, which this request answers. Plain
+   * text for a person to read; no part of what an approval runs.
+   */
+  outside: Schema.optionalKey(
+    Schema.Struct({
+      /** Where it was written, as the owner knows the place. */
+      place: Schema.String,
+      /** The writer's display name, shortened. */
+      author: Schema.String,
+      /** Their own words; null when they could not be loaded. */
+      words: Schema.NullOr(Schema.String),
+      /** Opens the message where it was written. */
+      link: Schema.String,
+    }),
+  ),
 });
 /**
  * Whether the reader answers with the fingerprint of what it showed. A page

@@ -1204,6 +1204,25 @@ export class ApprovalLedger {
     );
   }
 
+  /**
+   * End a request its host can no longer run, in the host's own words. An
+   * approval of it would be refused, so it does not stay on screen.
+   */
+  end(recordId: string, refusalDetail: string): void {
+    this.options.owner.transactionSync(() => {
+      const record = this.get(recordId);
+      if (record?.state !== "pending" && record?.state !== "approved") return;
+      this.save({
+        ...record,
+        state: "denied",
+        reason: "not-executed",
+        refusalDetail,
+        updatedAt: this.options.now(),
+        revision: record.revision + 1,
+      });
+    });
+  }
+
   /** End an unclaimed call, keeping its decision and why it could not run. */
   withdraw(
     recordId: string,
@@ -1854,11 +1873,12 @@ export class ApprovalLedger {
    * call died with its isolate, so the unclaimed record must never run alone.
    * One bounded batch; a caller repeats until it returns 0.
    */
-  withdrawPolicyApproved(): number {
+  withdrawPolicyApproved(keepModule = ""): number {
     const rows = this.options.owner.sql
       .exec(
-        "SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') = 'approved' AND json_extract(record_json, '$.by.kind') = 'policy' ORDER BY record_id LIMIT 100",
+        "SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') = 'approved' AND json_extract(record_json, '$.by.kind') = 'policy' AND json_extract(record_json, '$.module') <> ? ORDER BY record_id LIMIT 100",
         this.homeKey,
+        keepModule,
       )
       .toArray();
     for (const row of rows)

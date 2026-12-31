@@ -1,5 +1,41 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { approvalDollars, approvalPriceWords } from "./price.js";
+
+/** Exact digits of a spending ceiling, including fractions of a cent. */
+export function approvalCostText(milliunits: number): string {
+  return `Up to ${approvalDollars(milliunits)} of Team credit`;
+}
+
+/** Hide only the repeated host price, never a warning about money already spent. */
+export function approvalSummaryWithoutPrice(
+  description: Parameters<typeof approvalPriceWords>[0],
+): string | undefined {
+  const price = approvalPriceWords(description);
+  if (price === undefined) return description.summary;
+  const spent = price.indexOf(" Already spent:");
+  const warning = spent < 0 ? "" : price.slice(spent + 1);
+  const rest = description.summary?.slice(price.length) ?? "";
+  return `${warning}${rest}`.trim() || undefined;
+}
+
+const creditFormat = {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 5,
+  roundingMode: "floor",
+} as const;
+const creditDollars = new Intl.NumberFormat("en-US", creditFormat);
+
+/** Display a conservative remaining balance; this neither reserves nor charges it. */
+export function approvalCreditAfter(
+  availableUsd: number,
+  priceMilliunits: number,
+): string {
+  const after = Math.max(0, availableUsd - priceMilliunits / 100_000);
+  return `${creditDollars.format(availableUsd)} left, at least ${creditDollars.format(after)} after this`;
+}
 
 /** Characters that can hide text, reorder it or introduce an unmarked line. */
 const hiddenCharacters =

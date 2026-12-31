@@ -27,6 +27,7 @@ import {
   type PendingApproval,
 } from "./contract.js";
 import { priceLine, withPrice } from "./price.js";
+import { ledgerSchema } from "./ledger-schema.js";
 
 /** An approval stands through its claim and its run, whatever came of it. */
 const standing = (
@@ -345,12 +346,8 @@ export class ApprovalLedger {
     }>,
   ) {
     this.homeKey = JSON.stringify([options.home.kind, options.home.id]);
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_rules (home_key TEXT NOT NULL, rule_key TEXT NOT NULL, agent_id TEXT, module_id TEXT, access_class TEXT NOT NULL, enabled INTEGER NOT NULL, set_by TEXT NOT NULL, set_at INTEGER NOT NULL, PRIMARY KEY (home_key, rule_key))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_records (home_key TEXT NOT NULL, record_id TEXT NOT NULL, record_json TEXT NOT NULL, PRIMARY KEY (home_key, record_id))",
-    );
+    options.owner.sql.exec(ledgerSchema.createApprovalRules);
+    options.owner.sql.exec(ledgerSchema.createApprovalRecords);
     // Migrate stored JSON through the ledger's native SQLite initialization path.
     // Current reads remain strict: the superseded key is removed, never dual-read.
     // Each update matches a row once and raises its revision: a page that still
@@ -363,30 +360,14 @@ export class ApprovalLedger {
     options.owner.sql.exec(
       "UPDATE approval_records SET record_json = json_set(record_json, '$.description.subject.origin', CASE json_extract(record_json, '$.module') WHEN 'git.team.apps' THEN 'host' WHEN 'apps.build' THEN 'host' ELSE 'app' END, '$.revision', json_extract(record_json, '$.revision') + 1) WHERE json_type(record_json, '$.description.subject') = 'object' AND json_type(record_json, '$.description.subject.origin') IS NULL",
     );
-    options.owner.sql.exec(
-      "CREATE INDEX IF NOT EXISTS approval_records_by_state ON approval_records (home_key, json_extract(record_json, '$.state'), record_id)",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_prices (home_key TEXT NOT NULL, record_id TEXT NOT NULL, price INTEGER NOT NULL, line TEXT NOT NULL, PRIMARY KEY (home_key, record_id))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_payloads (home_key TEXT NOT NULL, record_id TEXT NOT NULL, input_json TEXT NOT NULL, output_json TEXT, PRIMARY KEY (home_key, record_id))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_waits (home_key TEXT NOT NULL, record_id TEXT NOT NULL, next_at INTEGER NOT NULL, deadline INTEGER NOT NULL, detail TEXT, working INTEGER NOT NULL, PRIMARY KEY (home_key, record_id))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_commands (home_key TEXT NOT NULL, record_id TEXT NOT NULL, command_id TEXT NOT NULL, PRIMARY KEY (home_key, record_id, command_id))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_delivery_work (home_key TEXT NOT NULL, record_id TEXT NOT NULL, unknown_cause INTEGER NOT NULL CHECK (unknown_cause IN (0,1)), PRIMARY KEY (home_key, record_id))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_holds (home_key TEXT NOT NULL, record_id TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, PRIMARY KEY (home_key, record_id))",
-    );
-    options.owner.sql.exec(
-      "CREATE TABLE IF NOT EXISTS approval_deliveries (home_key TEXT NOT NULL, record_id TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, cause TEXT, PRIMARY KEY (home_key, record_id))",
-    );
+    options.owner.sql.exec(ledgerSchema.createApprovalRecordsByState);
+    options.owner.sql.exec(ledgerSchema.createApprovalPrices);
+    options.owner.sql.exec(ledgerSchema.createApprovalPayloads);
+    options.owner.sql.exec(ledgerSchema.createApprovalWaits);
+    options.owner.sql.exec(ledgerSchema.createApprovalCommands);
+    options.owner.sql.exec(ledgerSchema.createApprovalDeliveryWork);
+    options.owner.sql.exec(ledgerSchema.createApprovalHolds);
+    options.owner.sql.exec(ledgerSchema.createApprovalDeliveries);
   }
 
   /** Bound control surface; null identity means membership is gone, never an impersonated key. */
@@ -405,13 +386,16 @@ export class ApprovalLedger {
         throw new Error("Approval read requires a current member");
     };
     const get: Approvals["get"] = async (raw) => {
-      const { recordId } = Schema.decodeUnknownSync(ApprovalGetInputSchema, {
-        onExcessProperty: "error",
-      })(raw);
+      const { recordId, readsPrice } = Schema.decodeUnknownSync(
+        ApprovalGetInputSchema,
+        {
+          onExcessProperty: "error",
+        },
+      )(raw);
       const record = this.get(recordId);
       const actor = await host.actor(record);
       requireMember(actor);
-      return record === null ? null : view(record, actor);
+      return record === null ? null : view(record, actor, readsPrice === true);
     };
     const ruleSetter = async (
       rule: AutoApproveInput,
@@ -444,8 +428,10 @@ export class ApprovalLedger {
     const view = async (
       record: ApprovalRecord,
       actor: ApprovalAnswerer | null,
+      readsPrice = false,
     ): Promise<ApprovalView> => {
       requireMember(actor);
+      record = this.get(record.recordId) ?? record;
       const rule: AutoApproveInput = {
         scope: { agentId: record.requester.agentId },
         family: { module: record.module, access: record.access },
@@ -458,8 +444,11 @@ export class ApprovalLedger {
         delete description.omittedFields;
       }
       const canAnswer = record.state === "pending" && mayReview;
+      const price =
+        canAnswer && readsPrice ? this.limit(record.recordId) : undefined;
       return {
         record: mayReview ? record : { ...record, description },
+        ...(price !== undefined && { priceMilliunits: price }),
         fingerprint: canAnswer ? await this.fingerprint(record) : null,
         inputJson: mayReview ? this.payload(record.recordId).input_json : null,
         canAnswer,
@@ -497,7 +486,7 @@ export class ApprovalLedger {
           records.map(async (record) => {
             const actor = await host.actor(record);
             requireMember(actor);
-            return view(record, actor);
+            return view(record, actor, input.readsPrice === true);
           }),
         );
         const last = page.at(-1);

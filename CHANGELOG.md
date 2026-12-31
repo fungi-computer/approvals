@@ -1,5 +1,14 @@
 # @fungi.computer/approvals
 
+## 0.10.0
+
+### Minor Changes
+
+- Changes since 0.9.0:
+
+  - fix(credits): bind previews to approval authority and clarify costs
+  - feat(credits): preview open approval ceilings in the credit bar
+
 ## 0.9.0
 
 ### Minor Changes

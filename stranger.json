@@ -8,6 +8,8 @@
     "package/dist/denial-message.js",
     "package/dist/index.d.ts",
     "package/dist/index.js",
+    "package/dist/ledger-schema.d.ts",
+    "package/dist/ledger-schema.js",
     "package/dist/ledger.d.ts",
     "package/dist/ledger.js",
     "package/dist/page.d.ts",

@@ -1,10 +1,18 @@
-import type { ApprovalRecord } from "./contract.js";
-
 /** What a paid card says when nothing could quote it. */
 export const APPROVAL_PRICE_UNKNOWN =
   "Price unknown. Approving charges the actual cost to Team credit.";
 
-/** Dollars from milliunits of a cent, rounded up so a card never understates. */
+/** The stored milliunits, in dollars without losing a fractional cent. */
+export function approvalDollars(milliunits: number): string {
+  const amount = BigInt(milliunits);
+  const fraction = String(amount % 100_000n)
+    .padStart(5, "0")
+    .replace(/0+$/u, "")
+    .padEnd(2, "0");
+  return `$${String(amount / 100_000n)}.${fraction}`;
+}
+
+/** Retained durable sentence formatting; these bytes are fingerprinted. */
 function money(price: number): string {
   if (price > 0 && price < 100) return "under $0.001";
   const thousandths = Math.ceil(price / 100);
@@ -31,7 +39,7 @@ export function withPrice(line: string, rest: string): string {
   return /[\uD800-\uDBFF]$/u.test(cut) ? cut.slice(0, -1) : cut;
 }
 
-const amount = String.raw`(?:under \$0\.001|\$\d+\.\d{2,3})`;
+const amount = String.raw`(?:under \$0\.001|\$\d+\.\d{2,5})`;
 const priceWords = new RegExp(
   [
     String.raw`^Price: ${amount} of Team credit\.`,
@@ -47,7 +55,10 @@ const priceWords = new RegExp(
  * they never match.
  */
 export function approvalPriceWords(
-  description: ApprovalRecord["description"],
+  description: Readonly<{
+    summary?: string;
+    subject?: Readonly<{ origin?: "host" | "app" }>;
+  }>,
 ): string | undefined {
   return description.subject?.origin === "app"
     ? priceWords.exec(description.summary ?? "")?.[0]

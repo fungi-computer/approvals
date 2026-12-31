@@ -10,6 +10,7 @@ import {
   type ApprovalSubmitHost,
 } from "../src/index.js";
 import { answerShown } from "./answer-shown.js";
+import { approvalCostText } from "../src/text.js";
 
 const owner: ApprovalAnswerer = {
   kind: "human",
@@ -107,6 +108,64 @@ async function staged(
 }
 
 describe("a priced card", () => {
+  it("transports the exact current quote through the member approval view", async () => {
+    const { ledger, answer } = home();
+    const { ports } = host(over(60_001), done);
+    const { recordId } = await staged(ledger, ports);
+    const approvals = ledger.capability({
+      actor: () => Promise.resolve(owner),
+      decision: () => Promise.resolve(),
+    });
+    const read = () =>
+      approvals.get({ recordId, readsFingerprint: true, readsPrice: true });
+    expect(
+      await approvals.get({ recordId, readsFingerprint: true }),
+    ).not.toHaveProperty("priceMilliunits");
+    expect(await read()).toMatchObject({
+      priceMilliunits: 54_000,
+      record: { state: "pending" },
+    });
+    await answer(recordId, "approve");
+    // A quote is a preview only while the person can still answer the card.
+    expect(await read()).not.toHaveProperty("priceMilliunits");
+    await ledger.apply(recordId, ports);
+    expect(await read()).toMatchObject({
+      priceMilliunits: 60_001,
+      record: { state: "pending" },
+    });
+    await answer(recordId, "deny");
+    expect(await read()).not.toHaveProperty("priceMilliunits");
+  });
+
+  it("does not turn summary words, expired cards or unavailable authority into a quote", async () => {
+    const { ledger, later } = home();
+    const { priceMilliunits, ...unpriced } = write();
+    expect(priceMilliunits).toBe(54_000);
+    const { recordId } = await staged(ledger, host().ports, {
+      ...unpriced,
+      summary: "Price: $99.00 of Team credit. Usual price: $1.00.",
+    });
+    const approvals = ledger.capability({
+      actor: () => Promise.resolve(owner),
+      decision: () => Promise.resolve(),
+    });
+    expect(
+      await approvals.get({ recordId, readsPrice: true }),
+    ).not.toHaveProperty("priceMilliunits");
+    const priced = await staged(ledger, host().ports);
+    const forbidden = ledger.capability({
+      actor: () => Promise.resolve({ ...owner, mayUseOperation: false }),
+      decision: () => Promise.resolve(),
+    });
+    expect(
+      await forbidden.get({ recordId: priced.recordId, readsPrice: true }),
+    ).not.toHaveProperty("priceMilliunits");
+    later(DEFAULT_APPROVAL_EXPIRY_MS);
+    expect(
+      await approvals.get({ recordId: priced.recordId, readsPrice: true }),
+    ).not.toHaveProperty("priceMilliunits");
+  });
+
   it("says the price, holds Approve to it and asks again if it rises", async () => {
     const { ledger, card, answer } = home();
     const { ports, limits } = host(over(60_000), done);
@@ -136,27 +195,40 @@ describe("a priced card", () => {
     expect(limits).toEqual([54_000, 60_000]);
   });
 
-  it.each([
-    [0, "$0.00"],
-    [1, "under $0.001"],
-    [99, "under $0.001"],
-    [100, "$0.001"],
-    [101, "$0.002"],
-    [4_001, "$0.041"],
-    [4_000, "$0.04"],
-    [54_000, "$0.54"],
-    [99_999, "$1.00"],
-    [1_362_049, "$13.621"],
-  ])("never shows %i as less than it is: %s", async (price, shown) => {
+  it("preserves the base persisted sentence and its fingerprint at fractional cents", async () => {
     const { ledger } = home();
-    const { description } = await staged(
+    const { recordId } = await staged(
       ledger,
       host().ports,
-      write({ priceMilliunits: price }),
+      write({ priceMilliunits: 101 }),
     );
-    expect(description.summary).toBe(
-      `Price: ${shown} of Team credit. The App Prints says: One song.`,
+    const record = ledger.get(recordId);
+    if (!record) throw new Error("Missing staged record");
+    const summary =
+      "Price: $0.002 of Team credit. The App Prints says: One song.";
+    expect(await ledger.fingerprint(record)).toBe(
+      await ledger.fingerprint({
+        ...record,
+        description: { ...record.description, summary },
+      }),
     );
+    expect(record.description.summary).toBe(summary);
+  });
+
+  it.each([
+    [0, "$0.00"],
+    [1, "$0.00001"],
+    [99, "$0.00099"],
+    [100, "$0.001"],
+    [101, "$0.00101"],
+    [4_001, "$0.04001"],
+    [4_000, "$0.04"],
+    [54_000, "$0.54"],
+    [99_999, "$0.99999"],
+    [1_362_049, "$13.62049"],
+    [Number.MAX_SAFE_INTEGER, "$90071992547.40991"],
+  ])("shows exactly %i in display-only Cost: %s", (price, shown) => {
+    expect(approvalCostText(price)).toBe(`Up to ${shown} of Team credit`);
   });
 
   it("says what is already spent on a reopened card, once", async () => {

@@ -214,6 +214,13 @@ export const ApprovalFingerprintSchema = Schema.String.check(
 /** Rights are recomputed for the holder on each read, not persisted on the record. */
 export const ApprovalViewSchema = Schema.Struct({
   record: ApprovalRecordSchema,
+  /** The call's enforced spending ceiling, only on an answerable pending card. */
+  priceMilliunits: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(0),
+      Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+    ),
+  ),
   /**
    * What an approval of exactly this view must carry; null when the holder
    * cannot answer, absent when the reader did not say it reads fingerprints.
@@ -248,6 +255,8 @@ const ReadsFingerprintSchema = Schema.optionalKey(Schema.Literal(true));
 /** Bounded reads with an opaque storage cursor. */
 export const ApprovalListInputSchema = Schema.Struct({
   readsFingerprint: ReadsFingerprintSchema,
+  /** Opt in: older strict card readers must not receive a new display field. */
+  readsPrice: Schema.optionalKey(Schema.Literal(true)),
   state: Schema.optionalKey(ApprovalStateSchema),
   cursor: Schema.optionalKey(Identity),
   limit: Schema.optionalKey(
@@ -261,6 +270,7 @@ export const ApprovalListInputSchema = Schema.Struct({
 export const ApprovalGetInputSchema = Schema.Struct({
   recordId: Identity,
   readsFingerprint: ReadsFingerprintSchema,
+  readsPrice: Schema.optionalKey(Schema.Literal(true)),
 });
 /** An answer is a decision, never a confirm-labelled write itself. */
 export const ApprovalAnswerInputSchema = Schema.Struct({

@@ -2109,6 +2109,7 @@ type Approvals = Readonly<{
         updatedAt: number;
         revision: number;
      };
+     priceMilliunits?: number;
      fingerprint?: string | null;
      inputJson: string | null;
      canAnswer: boolean;
@@ -2905,6 +2906,7 @@ const ApprovalViewSchema: Struct<{
      updatedAt: Int;
      revision: Int;
   }>;
+  priceMilliunits: optionalKey<Int>;
   fingerprint: optionalKey<NullOr<String>>;
   inputJson: NullOr<String>;
   canAnswer: Boolean;
@@ -2927,6 +2929,7 @@ Rights are recomputed for the holder on each read, not persisted on the record.
 ```ts
 const ApprovalListInputSchema: Struct<{
   readsFingerprint: optionalKey<Literal<true>>;
+  readsPrice: optionalKey<Literal<true>>;
   state: optionalKey<
     Literals<
       readonly [
@@ -2958,6 +2961,7 @@ Bounded reads with an opaque storage cursor.
 const ApprovalGetInputSchema: Struct<{
   recordId: String;
   readsFingerprint: optionalKey<Literal<true>>;
+  readsPrice: optionalKey<Literal<true>>;
 }>;
 ```
 
@@ -3258,20 +3262,9 @@ never match.
 
 #### Parameters
 
-| Parameter                            | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Description                                                                                                                                                                                                |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`                        | \{ `source?`: \| \{ `kind`: `"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[]; \}; `title`: `string`; `subject?`: \{ `origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`: `string`; \}; `fields?`: readonly `object`[]; `omittedFields?`: `number`; `summary?`: `string`; `inputBytes`: `number`; `inputSha256`: `string`; \} | -                                                                                                                                                                                                          |
-| `description.source?`                | \| \{ `kind`: `"session"`; \} \| \{ `kind`: `"channel"`; `provider`: `string`; `via?`: readonly `string`[]; \} \| \{ `kind`: `"unknown"`; `via?`: readonly `string`[]; \}                                                                                                                                                                                                                                                                                | Optional because not every approval home has Session/channel context.                                                                                                                                      |
-| `description.title`                  | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
-| `description.subject?`               | \{ `origin`: `"host"` \| `"app"`; `displayName`: `string`; `operationLabel`: `string`; \}                                                                                                                                                                                                                                                                                                                                                                | Host- or catalog-authored display copy, not identity or authorization.                                                                                                                                     |
-| `description.subject.origin`         | `"host"` \| `"app"`                                                                                                                                                                                                                                                                                                                                                                                                                                      | Who wrote the copy: an "app" (a name and label an App's own manifest chose) or the "host" (Fungi built it, and it may name a private Site or repository). A public card prints the subject only for "app". |
-| `description.subject.displayName`    | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
-| `description.subject.operationLabel` | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
-| `description.fields?`                | readonly `object`[]                                                                                                                                                                                                                                                                                                                                                                                                                                      | -                                                                                                                                                                                                          |
-| `description.omittedFields?`         | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
-| `description.summary?`               | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
-| `description.inputBytes`             | `number`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
-| `description.inputSha256`            | `string`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                                                                                                                                                                                                          |
+| Parameter     | Type                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `description` | `Readonly`\<\{ `summary?`: `string`; `subject?`: `Readonly`\<\{ `origin?`: `"host"` \| `"app"`; \}\>; \}\> |
 
 #### Returns
 

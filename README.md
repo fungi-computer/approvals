@@ -11,6 +11,19 @@ flowchart LR
   Ledger -->|rechecks authority| Host[Your host runs the operation]
 ```
 
+## Reading a price
+
+Member-bound `list` and `get` reads can request `readsPrice: true`. An
+answerable, pending card then includes `priceMilliunits` when its host supplied
+a quote. This is the stored ceiling passed to dispatch as `limitMilliunits`, not
+a price inferred from the description or an estimate made by the screen. An
+unpriced card has no price field. The current contract supplies ceilings, so
+screens say “up to” rather than promising a fixed charge.
+
+Keep the quote with the record's revision and expiry. A higher price requires a
+new approval; answering, closing or replacing a card ends its display preview.
+Displaying a quote neither reserves credit nor authorizes the operation.
+
 ## Quick start
 
 Install it:

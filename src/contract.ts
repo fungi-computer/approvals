@@ -150,6 +150,8 @@ export const ApprovalRefusalDetailSchema = Schema.String.check(
 export const ApprovalRefusalCodeSchema = Schema.Literals([
   "too_large",
   "channel_approval_limit",
+  /** The host's own Prints was refused at Billing before its one provider call. */
+  "credit_required",
 ]);
 /** Bounded nonempty human feedback; user text, never approval authority. */
 export const ApprovalDenialNoteSchema = Schema.String.check(
@@ -201,6 +203,8 @@ export const ApprovalRecordSchema = Schema.Struct({
   ),
   refusalDetail: Schema.optionalKey(ApprovalRefusalDetailSchema),
   refusalCode: Schema.optionalKey(ApprovalRefusalCodeSchema),
+  /** Explicit human retries only; stable across claims and result polling. */
+  creditRetry: Schema.optionalKey(Revision),
   denialNote: Schema.optionalKey(ApprovalDenialNoteSchema),
   requestedAt: Timestamp,
   expiresAt: Timestamp,
@@ -214,7 +218,7 @@ export const ApprovalFingerprintSchema = Schema.String.check(
 /** Rights are recomputed for the holder on each read, not persisted on the record. */
 export const ApprovalViewSchema = Schema.Struct({
   record: ApprovalRecordSchema,
-  /** The call's enforced spending ceiling, only on an answerable pending card. */
+  /** The call's enforced spending ceiling, only on an answerable card. */
   priceMilliunits: Schema.optionalKey(
     Schema.Int.check(
       Schema.isGreaterThanOrEqualTo(0),
@@ -258,6 +262,12 @@ export const ApprovalListInputSchema = Schema.Struct({
   /** Opt in: older strict card readers must not receive a new display field. */
   readsPrice: Schema.optionalKey(Schema.Literal(true)),
   state: Schema.optionalKey(ApprovalStateSchema),
+  /** Restrict requester records, never the authenticated answering member. */
+  requesterSession: Schema.optionalKey(
+    Schema.Struct({ agentId: Identity, sessionId: Identity }),
+  ),
+  /** A typed host refusal, not display-text matching. */
+  refusalCode: Schema.optionalKey(ApprovalRefusalCodeSchema),
   cursor: Schema.optionalKey(Identity),
   limit: Schema.optionalKey(
     Schema.Int.check(
@@ -333,6 +343,21 @@ export const FullAccessSetInputSchema = Schema.Struct({
 
 /** Durable approval visible to every renderer. */
 export type ApprovalRecord = typeof ApprovalRecordSchema.Type;
+/** A single provider call that Billing refused, so only a person may start another try. */
+export const approvalNeedsCredit = (
+  record: Pick<ApprovalRecord, "state" | "refusalCode">,
+): boolean =>
+  record.state === "denied" && record.refusalCode === "credit_required";
+/** The existing App invocation/result identity, advanced only by an explicit retry. */
+export const approvalAttemptKey = (
+  record: Pick<ApprovalRecord, "recordId" | "creditRetry">,
+): string =>
+  "approval:" +
+  record.recordId +
+  (record.creditRetry === undefined
+    ? ""
+    : ":try:" + String(record.creditRetry));
+
 /** Current holder's projection. A disabled button is not an authorization check. */
 export type ApprovalView = typeof ApprovalViewSchema.Type;
 /** Bounded listing request. */

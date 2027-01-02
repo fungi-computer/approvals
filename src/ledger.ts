@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import type { WatchdogSqliteOwner } from "@fungi.computer/watchdog";
 import {
+  approvalNeedsCredit,
   ApprovalRecordSchema,
   ApprovalEvidenceSchema,
   type ApprovalEvidence,
@@ -166,6 +168,7 @@ export type ApprovalHostRefusal =
       kind: "refused";
       reason: "unfinished";
       refusalDetail: string;
+      refusalCode?: typeof ApprovalRefusalCodeSchema.Type;
     }>;
 /** Mycelium owns admission; the ledger compares its opaque fence, never grant grammar. */
 export type ApprovalAdmission =
@@ -313,6 +316,7 @@ function unfinished(
   return {
     kind: "refused",
     reason: "unfinished",
+    ...("refusalCode" in refusal && { refusalCode: refusal.refusalCode }),
     refusalDetail:
       "refusalDetail" in refusal
         ? refusal.refusalDetail.slice(0, 512)
@@ -334,6 +338,14 @@ export class ApprovalLedger {
       now: () => number;
       /** Host-private dispatch target, committed in the same SQLite transaction as the record. */
       persistIntent?: (record: ApprovalRecord) => undefined;
+      /**
+       * Admit an explicit credit retry against host-owned channel bindings and
+       * capacity. Called after the answer CAS, inside the native transaction.
+       * Check all places before reserving; a refusal must make no changes.
+       * Team retries fail closed without this hook, even for Session copy:
+       * inherited channel bindings are host-owned, not inferred from that copy.
+       */
+      admitRetry?: (record: ApprovalRecord) => ApprovalAdmissionRefusal | null;
       /**
        * Host-owned text a card shows beside the record, such as a terminal
        * command's review. It joins the fingerprint, so replacing it ends every
@@ -443,7 +455,9 @@ export class ApprovalLedger {
         delete description.fields;
         delete description.omittedFields;
       }
-      const canAnswer = record.state === "pending" && mayReview;
+      const canAnswer =
+        (record.state === "pending" || approvalNeedsCredit(record)) &&
+        mayReview;
       const price =
         canAnswer && readsPrice ? this.limit(record.recordId) : undefined;
       return {
@@ -464,12 +478,31 @@ export class ApprovalLedger {
         requireMember(await host.actor(null));
         const limit = input.limit ?? 100;
         const wanted = listedState(input.state, this.options.now());
+        const filters: string[] = [];
+        const values: string[] = [];
+        if (input.requesterSession !== undefined) {
+          filters.push(
+            "json_extract(record_json, '$.requester.agentId') = ?",
+            "json_extract(record_json, '$.requester.sessionId') = ?",
+          );
+          values.push(
+            input.requesterSession.agentId,
+            input.requesterSession.sessionId,
+          );
+        }
+        if (input.refusalCode !== undefined) {
+          filters.push("json_extract(record_json, '$.refusalCode') = ?");
+          values.push(input.refusalCode);
+        }
+        const filtered =
+          filters.length === 0 ? "" : " AND " + filters.join(" AND ");
         const rows = this.options.owner.sql
           .exec(
-            `SELECT record_json FROM approval_records WHERE home_key = ? AND record_id > ?${wanted.sql} ORDER BY record_id LIMIT ?`,
+            `SELECT record_json FROM approval_records WHERE home_key = ? AND record_id > ?${wanted.sql}${filtered} ORDER BY record_id LIMIT ?`,
             this.homeKey,
             input.cursor ?? "",
             ...wanted.values,
+            ...values,
             limit + 1,
           )
           .toArray()
@@ -819,6 +852,14 @@ export class ApprovalLedger {
   ): ApprovalApplyResult {
     if (this.limit(sent.recordId) === undefined)
       throw new Error("A call without a limit cannot go over it");
+    // A person's Try again reuses the original allowance, never a new quote.
+    if (sent.creditRetry !== undefined)
+      return this.finishDenied(sent, {
+        kind: "refused",
+        reason: "not-executed",
+        refusalDetail:
+          "The price is above the amount you approved. This retry did not run.",
+      });
     return this.options.owner.transactionSync(() => {
       const current = this.get(sent.recordId);
       if (current?.state !== sent.state || current.revision !== sent.revision)
@@ -892,7 +933,7 @@ export class ApprovalLedger {
       : null;
   }
 
-  /** A fresh tool identity cannot authorize repeating an uncertain App write. */
+  /** A fresh tool identity cannot authorize repeating an uncertain or credit-refused App write. */
   private uncertainAppWrite(
     request: ApprovalRequest,
     inputSha256: string,
@@ -905,7 +946,7 @@ export class ApprovalLedger {
       return null;
     const previous = this.options.owner.sql
       .exec(
-        "SELECT record_json FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') = 'outcome_unknown' AND json_extract(record_json, '$.requester.principalId') = ? AND json_extract(record_json, '$.requester.agentId') IS ? AND json_extract(record_json, '$.requester.sessionId') = ? AND json_extract(record_json, '$.module') = ? AND json_extract(record_json, '$.operation') = ? AND json_extract(record_json, '$.access') = ? AND json_extract(record_json, '$.authorityFence') = ? AND json_extract(record_json, '$.description.inputSha256') = ? LIMIT 1",
+        "SELECT record_json FROM approval_records WHERE home_key = ? AND (json_extract(record_json, '$.state') = 'outcome_unknown' OR (json_extract(record_json, '$.state') = 'denied' AND (json_extract(record_json, '$.refusalCode') = 'credit_required' OR json_type(record_json, '$.creditRetry') IS NOT NULL))) AND json_extract(record_json, '$.requester.principalId') = ? AND json_extract(record_json, '$.requester.agentId') IS ? AND json_extract(record_json, '$.requester.sessionId') = ? AND json_extract(record_json, '$.module') = ? AND json_extract(record_json, '$.operation') = ? AND json_extract(record_json, '$.access') = ? AND json_extract(record_json, '$.authorityFence') = ? AND json_extract(record_json, '$.description.inputSha256') = ? LIMIT 1",
         this.homeKey,
         request.requester.principalId,
         request.requester.agentId,
@@ -937,7 +978,7 @@ export class ApprovalLedger {
     return sha256(encodeText(this.shown(record)));
   }
 
-  /** Read one waiting request in full, for a surface without a member capability. */
+  /** Read one answerable request in full, for a surface without a member capability. */
   async review(
     recordId: string,
     actor: ApprovalAnswerer | null,
@@ -948,7 +989,7 @@ export class ApprovalLedger {
     if (record === null) return { kind: "refused", reason: "not-found" };
     if (record.state === "expired")
       return { kind: "refused", reason: "expired" };
-    if (record.state !== "pending")
+    if (record.state !== "pending" && !approvalNeedsCredit(record))
       return { kind: "refused", reason: "already-answered" };
     return {
       kind: "review",
@@ -981,7 +1022,13 @@ export class ApprovalLedger {
       if (record === null) return { kind: "refused", reason: "not-found" };
       if (record.state === "expired")
         return { kind: "refused", reason: "expired" };
-      if (record.state !== "pending")
+      const needsCredit = approvalNeedsCredit(record);
+      // This ended record admits only Try again; an old Deny button must not
+      // erase its credit barrier and let policy auto-approval repeat the work.
+      if (
+        record.state !== "pending" &&
+        !(needsCredit && input.decision === "approve")
+      )
         return {
           kind: "refused",
           reason: "already-answered",
@@ -995,8 +1042,24 @@ export class ApprovalLedger {
         (!matches || this.shown(record) !== shown)
       )
         return { kind: "refused", reason: "stale-revision" };
+      const retrying = needsCredit && input.decision === "approve";
+      if (retrying) {
+        if ((record.creditRetry ?? 0) >= Number.MAX_SAFE_INTEGER)
+          return { kind: "refused", reason: "not-eligible" };
+        if (
+          this.options.home.kind === "team" &&
+          this.options.admitRetry === undefined
+        )
+          return { kind: "refused", reason: "not-eligible" };
+        const refusal = this.options.admitRetry?.(record) ?? null;
+        if (refusal !== null)
+          return { kind: "refused", reason: "pending", ...refusal };
+      }
       const answered: ApprovalRecord = {
-        ...record,
+        ...(needsCredit
+          ? Struct.omit(record, ["refusalCode", "refusalDetail", "denialNote"])
+          : record),
+        ...(retrying && { creditRetry: (record.creditRetry ?? 0) + 1 }),
         state: input.decision === "approve" ? "approved" : "denied",
         reason: input.decision === "approve" ? null : "declined",
         by: { kind: "human", memberId: actor.memberId },
@@ -1008,6 +1071,24 @@ export class ApprovalLedger {
           ? { ...answered, denialNote: input.denialNote }
           : answered;
       this.save(result);
+      if (retrying) {
+        this.forgetWait(record.recordId);
+        this.options.owner.sql.exec(
+          "UPDATE approval_payloads SET output_json = NULL WHERE home_key = ? AND record_id = ?",
+          this.homeKey,
+          record.recordId,
+        );
+        this.options.owner.sql.exec(
+          "INSERT INTO approval_deliveries (home_key, record_id, state, attempts, next_at) VALUES (?, ?, 'owed', 0, 0) ON CONFLICT (home_key, record_id) DO UPDATE SET state = 'owed', attempts = 0, next_at = 0, cause = NULL",
+          this.homeKey,
+          record.recordId,
+        );
+        this.options.owner.sql.exec(
+          "INSERT INTO approval_holds (home_key, record_id, state, attempts, next_at) VALUES (?, ?, 'held', 0, 0) ON CONFLICT (home_key, record_id) DO UPDATE SET state = 'held', attempts = 0, next_at = 0",
+          this.homeKey,
+          record.recordId,
+        );
+      }
       return { kind: "answered", record: result };
     });
   }
@@ -1219,8 +1300,18 @@ export class ApprovalLedger {
   ): void {
     this.options.owner.transactionSync(() => {
       const record = this.get(recordId);
-      if (record?.state !== "pending" && record?.state !== "approved") return;
-      if (record.state === "approved" || cause === "restarted") {
+      if (
+        record === null ||
+        (record.state !== "pending" &&
+          record.state !== "approved" &&
+          !approvalNeedsCredit(record))
+      )
+        return;
+      if (
+        record.state === "approved" ||
+        approvalNeedsCredit(record) ||
+        cause === "restarted"
+      ) {
         this.save({
           ...record,
           state: "withdrawn",
@@ -1343,7 +1434,7 @@ export class ApprovalLedger {
   ): number {
     const rows = this.options.owner.sql
       .exec(
-        `SELECT record_id FROM approval_records WHERE home_key = ? AND json_extract(record_json, '$.state') IN ('pending', 'approved') AND ${condition} ORDER BY record_id LIMIT 100`,
+        `SELECT record_id FROM approval_records WHERE home_key = ? AND (json_extract(record_json, '$.state') IN ('pending', 'approved') OR (json_extract(record_json, '$.state') = 'denied' AND json_extract(record_json, '$.refusalCode') = 'credit_required')) AND ${condition} ORDER BY record_id LIMIT 100`,
         this.homeKey,
         ...params,
       )
@@ -1474,13 +1565,37 @@ export class ApprovalLedger {
     return ids.size === 0 ? [null] : [...ids];
   }
 
-  /** Keep the App's own words for a write that failed, so a restart cannot lose them. */
-  recordDeliveryCause(recordId: string, cause: string): void {
-    this.options.owner.sql.exec(
-      "UPDATE approval_deliveries SET cause = ? WHERE home_key = ? AND record_id = ?",
-      cause.slice(0, 1000),
-      this.homeKey,
+  /**
+   * A completion acknowledges the attempt it observed, not whatever a later
+   * human press made current. Omission names the original, un-retried attempt.
+   */
+  private forAttempt(
+    recordId: string,
+    creditRetry: number,
+    update: () => boolean,
+  ): boolean {
+    return this.options.owner.transactionSync(() => {
+      const record = this.get(recordId);
+      if (record === null || (record.creditRetry ?? 0) !== creditRetry)
+        return false;
+      return update();
+    });
+  }
+
+  /** Keep this attempt's App words; an old callback cannot overwrite a retry. */
+  recordDeliveryCause(recordId: string, cause: string, creditRetry = 0): void {
+    this.forAttempt(
       recordId,
+      creditRetry,
+      () =>
+        this.options.owner.sql
+          .exec(
+            "UPDATE approval_deliveries SET cause = ? WHERE home_key = ? AND record_id = ? RETURNING record_id",
+            cause.slice(0, 1000),
+            this.homeKey,
+            recordId,
+          )
+          .toArray().length === 1,
     );
   }
 
@@ -1527,16 +1642,24 @@ export class ApprovalLedger {
     )(row).due;
   }
 
-  /** The follow-up reached its Session, or can never reach it; either way it is done. */
+  /** True only when this attempt's owed follow-up was finished. */
   finishDelivery(
     recordId: string,
     outcome: "delivered" | "undeliverable",
-  ): void {
-    this.options.owner.sql.exec(
-      "UPDATE approval_deliveries SET state = ? WHERE home_key = ? AND record_id = ? AND state = 'owed'",
-      outcome,
-      this.homeKey,
+    creditRetry = 0,
+  ): boolean {
+    return this.forAttempt(
       recordId,
+      creditRetry,
+      () =>
+        this.options.owner.sql
+          .exec(
+            "UPDATE approval_deliveries SET state = ? WHERE home_key = ? AND record_id = ? AND state = 'owed' RETURNING record_id",
+            outcome,
+            this.homeKey,
+            recordId,
+          )
+          .toArray().length === 1,
     );
   }
 
@@ -1590,32 +1713,53 @@ export class ApprovalLedger {
     )(row).due;
   }
 
-  /** The Session let the approval go (or can no longer hold it): nothing is owed. */
-  finishRelease(recordId: string): void {
-    this.options.owner.sql.exec(
-      "UPDATE approval_holds SET state = 'released' WHERE home_key = ? AND record_id = ? AND state = 'held'",
-      this.homeKey,
+  /** Finish only the observed attempt's release; an older release cannot clear a new hold. */
+  finishRelease(recordId: string, creditRetry = 0): boolean {
+    return this.forAttempt(
       recordId,
+      creditRetry,
+      () =>
+        this.options.owner.sql
+          .exec(
+            "UPDATE approval_holds SET state = 'released' WHERE home_key = ? AND record_id = ? AND state = 'held' RETURNING record_id",
+            this.homeKey,
+            recordId,
+          )
+          .toArray().length === 1,
     );
   }
 
-  /** A release that did not land: try again at `nextAt`. */
-  deferRelease(recordId: string, nextAt: number): void {
-    this.options.owner.sql.exec(
-      "UPDATE approval_holds SET attempts = attempts + 1, next_at = ? WHERE home_key = ? AND record_id = ? AND state = 'held'",
-      nextAt,
-      this.homeKey,
+  /** A release that did not land: defer only the attempt that was observed. */
+  deferRelease(recordId: string, nextAt: number, creditRetry = 0): void {
+    this.forAttempt(
       recordId,
+      creditRetry,
+      () =>
+        this.options.owner.sql
+          .exec(
+            "UPDATE approval_holds SET attempts = attempts + 1, next_at = ? WHERE home_key = ? AND record_id = ? AND state = 'held' RETURNING record_id",
+            nextAt,
+            this.homeKey,
+            recordId,
+          )
+          .toArray().length === 1,
     );
   }
 
-  /** A failed attempt: try again at `nextAt`. */
-  deferDelivery(recordId: string, nextAt: number): void {
-    this.options.owner.sql.exec(
-      "UPDATE approval_deliveries SET attempts = attempts + 1, next_at = ? WHERE home_key = ? AND record_id = ? AND state = 'owed'",
-      nextAt,
-      this.homeKey,
+  /** A failed delivery: defer only the attempt that was observed. */
+  deferDelivery(recordId: string, nextAt: number, creditRetry = 0): void {
+    this.forAttempt(
       recordId,
+      creditRetry,
+      () =>
+        this.options.owner.sql
+          .exec(
+            "UPDATE approval_deliveries SET attempts = attempts + 1, next_at = ? WHERE home_key = ? AND record_id = ? AND state = 'owed' RETURNING record_id",
+            nextAt,
+            this.homeKey,
+            recordId,
+          )
+          .toArray().length === 1,
     );
   }
 
@@ -1773,6 +1917,13 @@ export class ApprovalLedger {
     record: ApprovalRecord,
     input: typeof Schema.Json.Type,
   ): Promise<ApprovalDispatchCompletion> {
+    const current = this.get(record.recordId);
+    if (current?.state !== record.state || current.revision !== record.revision)
+      return Promise.resolve({
+        kind: "refused",
+        reason: "not-executed",
+        refusalDetail: "This attempt is no longer current.",
+      });
     const limit = this.limit(record.recordId);
     const call = { record, input };
     return host.dispatch(

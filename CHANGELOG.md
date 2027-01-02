@@ -1,5 +1,15 @@
 # @fungi.computer/approvals
 
+## 0.10.3
+
+### Patch Changes
+
+- Changes since 0.10.2:
+
+  - fix: keep credit refusals truthful and explicitly retryable
+
+- @fungi.computer/watchdog@0.6.1
+
 ## 0.10.2
 
 ### Patch Changes
